@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, screen, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, screen, Menu, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const db = require('./db');
@@ -7,9 +7,14 @@ const menu = require('./menu');
 const orders = require('./orders');
 const tables = require('./tables');
 const kitchen = require('./kitchen');
+const qrorders = require('./qrorders');
+const calls = require('./calls');
+const menuTools = require('./menu-tools');
 const shifts = require('./shifts');
+const backup = require('./backup');
 const inventory = require('./inventory');
 const reports = require('./reports');
+const expenses = require('./expenses');
 const reportsDeep = require('./reports-deep');
 const crm = require('./crm');
 const reservations = require('./reservations');
@@ -81,6 +86,7 @@ app.whenReady().then(() => {
   db.init();
   orders.init();
   shifts.init();
+  expenses.init(); // بعد shifts لأنه يقرأ حركات الدرج
   inventory.init();
   crm.init();
   reservations.init();
@@ -88,6 +94,10 @@ app.whenReady().then(() => {
   waiterApi.init({ sendToKitchen });
   waiterApi.apply().catch((e) => auth.audit('waiter_api_error', e.message));
   createWindow();
+  // النسخة اليومية: بعد التشغيل، ثم فحص كل ساعة (ليوم جديد أو فلاشة أعيد وصلها)
+  const daily = () => { try { backup.run('daily'); } catch (e) { auth.audit('backup_error', e.message); } };
+  setTimeout(daily, 5000);
+  setInterval(daily, 60 * 60 * 1000);
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow());
 });
 app.on('will-quit', () => { qrmenu.stop(); waiterApi.stop(); orders.close(); });
@@ -120,7 +130,25 @@ handle('menu:saveCategory', 'menu', (c) => menu.saveCategory(c));
 handle('menu:deleteCategory', 'menu', (id) => menu.deleteCategory(id));
 handle('menu:reorderCategories', 'menu', (ids) => menu.reorderCategories(ids));
 handle('menu:setVariantSoldOut', ['menu', 'pos'], (id, vid, v) => menu.setVariantSoldOut(id, vid, v));
-handle('menu:saveItem', 'menu', (i) => menu.saveItem(i));
+handle('menu:saveItem', 'menu', (i) => { const r = menu.saveItem(i); inventory.refreshSoldOut(); return r; });
+handle('menu:bulkPrice', 'menu', (p, apply) => menuTools.bulkPrice(p, !!apply));
+let importSheet = null; // ملف المعاينة، يُطبَّق كما عُرض
+handle('menu:importPick', 'menu', async () => {
+  const { canceled, filePaths } = await dialog.showOpenDialog(mainWin, { properties: ['openFile'], filters: [{ name: 'Excel / CSV', extensions: ['xlsx', 'csv', 'txt'] }] });
+  if (canceled || !filePaths[0]) return null;
+  if (fs.statSync(filePaths[0]).size > 5e6) throw new Error('الملف كبير جداً');
+  importSheet = menuTools.readSheet(fs.readFileSync(filePaths[0]));
+  return { rows: menuTools.plan(importSheet) };
+});
+handle('menu:importApply', 'menu', () => {
+  if (!importSheet) throw new Error('اختر الملف أولاً');
+  const r = menuTools.applyImport(importSheet); importSheet = null; return r;
+});
+handle('menu:template', 'menu', async () => {
+  const { canceled, filePath } = await dialog.showSaveDialog(mainWin, { defaultPath: 'menu.csv', filters: [{ name: 'CSV', extensions: ['csv'] }] });
+  if (canceled || !filePath) return false;
+  fs.writeFileSync(filePath, menuTools.template(), 'utf8'); return true;
+});
 handle('menu:deleteItem', 'menu', (id) => menu.deleteItem(id));
 handle('menu:setSoldOut', ['menu', 'pos'], (id, v) => menu.setSoldOut(id, v));
 handle('menu:saveGroup', 'menu', (g) => menu.saveGroup(g));
@@ -226,7 +254,41 @@ const hide = (s) => (s && !s.closedAt && !sees() ? { ...s, expectedCents: null }
 handle('shift:current', 'shift', () => ({ shift: hide(shifts.current()), requireShift: shifts.requireShift() }));
 handle('shift:open', 'shift', (cash) => hide(shifts.open(cash)));
 handle('shift:move', 'shift', (type, amount, reason) => hide(shifts.addMove(type, amount, reason)));
-handle('shift:close', 'shift', (counted, note) => shifts.close(counted, note));
+handle('shift:close', 'shift', (counted, note) => {
+  const z = shifts.close(counted, note);
+  let b;
+  try { b = backup.run('shift'); } catch (e) { b = { ok: false, error: e.message }; } // فشل النسخ لا يوقف الإغلاق
+  if (!b.ok || !b.external) dialog.showMessageBox(mainWin, { type: 'warning', message: b.ok ? 'حُفظت النسخة الاحتياطية داخل الجهاز فقط. أبلغ المالك باختيار فلاشة.' : `أُغلقت الوردية لكن النسخ الاحتياطي لم يكتمل: ${b.error}` });
+  return z;
+});
+
+// النسخ الاحتياطي (للمالك)
+handle('backup:info', 'settings', () => backup.info());
+handle('backup:now', 'settings', () => backup.run('manual'));
+handle('backup:clearDir', 'settings', () => backup.setDir(null));
+handle('backup:pickDir', 'settings', async () => {
+  const { canceled, filePaths } = await dialog.showOpenDialog(mainWin, { title: 'مجلد النسخ الاحتياطي', properties: ['openDirectory', 'createDirectory'] });
+  if (canceled || !filePaths[0]) return false;
+  backup.setDir(filePaths[0]);
+  backup.run('manual');
+  return true;
+});
+handle('backup:restore', 'settings', async () => {
+  const { canceled, filePaths } = await dialog.showOpenDialog(mainWin, { title: 'اختر النسخة', defaultPath: backup.info().dir || backup.info().localDir, properties: ['openFile'], filters: [{ name: 'نسخة احتياطية', extensions: ['posbak'] }] });
+  if (canceled || !filePaths[0]) return false;
+  const b = backup.read(filePaths[0]);
+  const { response } = await dialog.showMessageBox(mainWin, {
+    type: 'warning', buttons: ['إلغاء', 'استرجاع'], defaultId: 0, cancelId: 0, message: 'استبدال البيانات الحالية؟',
+    detail: `تاريخ النسخة: ${new Date(b.createdAt).toLocaleString('ar-IQ')}\nعدد الطلبات فيها: ${b.orders}\nكل ما سُجّل بعد هذا التاريخ سيختفي.`,
+  });
+  if (response !== 1) return false;
+  try { backup.restore(filePaths[0]); }
+  catch (e) {
+    if (orders.raw()) throw e; // لم تُمس البيانات
+    dialog.showErrorBox('تعذر إكمال الاسترجاع', e.message);
+  }
+  app.relaunch(); app.exit(0);
+});
 handle('shift:require', 'settings', (v) => shifts.setRequireShift(v));
 handle('shift:list', 'reports', () => shifts.list());
 handle('shift:get', ['reports', 'shift'], (id) => { const s = shifts.summary(id); if (!s.closedAt && !sees()) return hide(s); return s; });
@@ -248,6 +310,12 @@ handle('report:export', 'reports', async (r) => {
   return true;
 });
 
+// المصروفات وصافي الربح (الصلاحية تُفحص هنا في العملية الرئيسية)
+handle('expense:summary', 'expenses', (f) => expenses.summary(f));
+handle('expense:add', 'expenses', (e) => expenses.add(e));
+handle('expense:remove', 'expenses', (id) => expenses.remove(id));
+handle('expense:moveKind', 'expenses', (id, kind) => expenses.setMoveKind(id, kind));
+
 // التوصيل: الكاشير يرى الإعدادات (للأجرة) ويدير لوحة التوصيل؛ السائقون والأجور والأسعار للمالك/المدير
 handle('delivery:config', ['delivery', 'pos'], () => delivery.config());
 handle('delivery:saveConfig', 'delivery.manage', (c) => delivery.saveConfig(c));
@@ -257,6 +325,10 @@ handle('delivery:removeDriver', 'delivery.manage', (id) => delivery.removeDriver
 handle('delivery:board', 'delivery', (f) => delivery.board(f));
 handle('delivery:assign', 'delivery', (id, driverId) => delivery.assign(id, driverId));
 handle('delivery:status', 'delivery', (id, to) => delivery.setStatus(id, to));
+// الرابط يُبنى في الخلفية من رقم الطلب فقط، فلا تستطيع الواجهة فتح رابط آخر
+handle('delivery:whatsapp', 'delivery', (id) => shell.openExternal(delivery.whatsappUrl(id)));
+handle('delivery:pending', 'delivery', (id) => delivery.pending(id));
+handle('delivery:settle', 'delivery', (p) => delivery.settle(p));
 handle('delivery:report', 'delivery.manage', (r) => delivery.report(r));
 
 handle('report:deep', 'reports', (r) => reportsDeep.deep(r));
@@ -286,6 +358,15 @@ handle('waiter:get', 'qrmenu', () => waiterApi.info());
 handle('waiter:set', 'qrmenu', (p) => waiterApi.setConfig(p));
 handle('waiter:revoke', 'qrmenu', () => { waiterApi.revokeAll(); return waiterApi.info(); });
 handle('waiter:regenCert', 'qrmenu', () => waiterApi.regenerateCert());
+handle('call:list', 'pos', () => calls.list());
+handle('call:ack', 'pos', (id) => calls.ack(id));
+handle('qrorder:pending', 'pos', () => qrorders.pending());
+handle('qrorder:reject', 'pos', (id) => qrorders.reject(id));
+handle('qrorder:approve', 'pos', async (id) => {
+  const o = qrorders.approve(id);
+  if (kitchen.enabled()) { try { await sendToKitchen(o.id); } catch (e) { auth.audit('kitchen_error', e.message); } }
+  return o;
+});
 handle('qr:get', 'qrmenu', () => qrmenu.info());
 handle('qr:set', 'qrmenu', (p) => qrmenu.setConfig(p));
 // tableId فارغ = كل الرموز (العام + الطاولات)
@@ -328,7 +409,12 @@ handle('inv:moves', 'inventory', (id, limit) => inventory.moves(id, limit));
 handle('po:list', 'inventory', () => inventory.poList());
 handle('po:save', 'inventory', (p) => inventory.poSave(p));
 handle('po:status', 'inventory', (id, to) => inventory.poStatus(id, to));
-handle('po:receive', 'inventory', (id, lines) => inventory.poReceive(id, lines));
+handle('po:receive', 'inventory', (id, lines, pay) => inventory.poReceive(id, lines, pay));
+handle('prep:save', 'inventory', (id, y, lines) => inventory.prepSave(id, y, lines));
+handle('prep:produce', 'inventory', (id, qty) => inventory.prepProduce(id, qty));
+handle('supplier:list', 'inventory', () => inventory.suppliers());
+handle('supplier:pay', 'inventory', (p) => inventory.supplierPay(p));
+handle('supplier:unpay', 'inventory', (id) => inventory.supplierUnpay(id));
 
 handle('printers:list', 'print', async () => (await mainWin.webContents.getPrintersAsync()).map((p) => ({ name: p.name, isDefault: p.isDefault })));
 handle('receipt:html', 'print', (order, opts) => buildReceiptHTML(order, opts));

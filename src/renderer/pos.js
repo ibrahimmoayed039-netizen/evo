@@ -229,10 +229,15 @@ async function sendKitchenNow() {
 }
 function flash(msg) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2500); }
 
+// مبالغ مقترحة: الإجمالي مقرّباً إلى فئات الدينار المتداولة
+function tenderOptions(totalCents) {
+  return [...new Set([5000, 10000, 25000, 50000].map((n) => Math.ceil(totalCents / (n * 100)) * n * 100))].filter((c) => c > totalCents).slice(0, 4);
+}
+
 function payDialog(o) {
   const cr = P.crm, usePts = !!(LOY.enabled && cr), pv = LOY.pointValueCents || 5;
   const labels = { ...METHOD_L, gift: 'كرت هدية', ...(usePts ? { points: 'نقاط الولاء' } : {}) };
-  const rows = [{ method: 'cash', amount: money(o.totalCents), code: '' }];
+  const rows = [{ method: 'cash', amount: curPlain(o.totalCents), code: '' }];
   const sum = (list) => list.reduce((t, x) => t + Math.round((+x.amount || 0) * 100), 0);
   // أقصى مبلغ بالنقاط: لا يتجاوز الرصيد ولا المتبقي، ومن مضاعفات قيمة النقطة
   const ptsMax = (remain) => Math.floor(Math.min(cr.points * pv, Math.max(0, remain)) / pv) * pv;
@@ -246,14 +251,23 @@ function payDialog(o) {
         <input data-pa="${i}" type="number" min="0" step="any" value="${esc(r.amount)}">${rows.length > 1 ? `<button class="sm danger" data-pr="${i}">✕</button>` : ''}</div>
         ${r.method === 'gift' ? `<div class="muted" id="gb${i}" style="padding:0"></div>` : ''}`).join('')}
       <div class="quick"><button class="sm sec" id="qCash">كامل نقداً</button><button class="sm sec" id="qCard">كامل بطاقة</button>${usePts && cr.points ? '<button class="sm sec" id="qPts">استخدم النقاط</button>' : ''}<button class="sm sec" id="qAdd">+ دفعة</button></div>
-      <div class="${diff < 0 ? 'err' : 'ok'}">${diff < 0 ? `المتبقي ${money(-diff)}` : diff > 0 ? `الباقي للعميل ${money(diff)}` : 'المبلغ مطابق'}</div>
+      ${rows.length === 1 && rows[0].method === 'cash' && o.totalCents ? `<div class="quick"><span class="muted">المستلم من العميل:</span>${tenderOptions(o.totalCents).map((c) => `<button class="sm sec" data-tn="${c}">${money(c)}</button>`).join('')}</div>` : ''}
+      <div id="payDiff" style="font-size:22px;font-weight:bold"></div>
       <div id="payErr" class="err"></div><button id="payOk">تأكيد الدفع</button><button class="sec" id="payNo">رجوع</button>`;
     d.querySelectorAll('[data-pm]').forEach((s) => (s.onchange = () => {
       const r = rows[+s.dataset.pm]; r.method = s.value;
-      if (r.method === 'points') r.amount = money(ptsMax(o.totalCents - sum(rows.filter((x) => x !== r))));
+      if (r.method === 'points') r.amount = curPlain(ptsMax(o.totalCents - sum(rows.filter((x) => x !== r))));
       draw();
     }));
-    d.querySelectorAll('[data-pa]').forEach((i) => (i.onchange = () => { rows[+i.dataset.pa].amount = i.value; draw(); }));
+    // يتحدث المرجع مع كل رقم دون إعادة رسم النافذة (حتى لا يضيع المؤشر)
+    const showDiff = () => {
+      const x = sum(rows) - o.totalCents, el = d.querySelector('#payDiff');
+      el.className = x < 0 ? 'err' : 'ok';
+      el.textContent = x < 0 ? `المتبقي ${money(-x)}` : x > 0 ? `المرجع للعميل ${money(x)}` : 'المبلغ مطابق';
+    };
+    showDiff();
+    d.querySelectorAll('[data-pa]').forEach((i) => (i.oninput = () => { rows[+i.dataset.pa].amount = i.value; showDiff(); }));
+    d.querySelectorAll('[data-tn]').forEach((b) => (b.onclick = () => { rows[0].amount = curPlain(+b.dataset.tn); draw(); }));
     d.querySelectorAll('[data-pc]').forEach((i) => {
       i.oninput = () => { rows[+i.dataset.pc].code = i.value; };
       i.onchange = async () => { // عرض رصيد الكرت فور إدخال الرمز
@@ -262,12 +276,12 @@ function payDialog(o) {
       };
     });
     d.querySelectorAll('[data-pr]').forEach((b) => (b.onclick = () => { rows.splice(+b.dataset.pr, 1); draw(); }));
-    d.querySelector('#qCash').onclick = () => { rows.splice(0, rows.length, { method: 'cash', amount: money(o.totalCents), code: '' }); draw(); };
-    d.querySelector('#qCard').onclick = () => { rows.splice(0, rows.length, { method: 'card', amount: money(o.totalCents), code: '' }); draw(); };
+    d.querySelector('#qCash').onclick = () => { rows.splice(0, rows.length, { method: 'cash', amount: curPlain(o.totalCents), code: '' }); draw(); };
+    d.querySelector('#qCard').onclick = () => { rows.splice(0, rows.length, { method: 'card', amount: curPlain(o.totalCents), code: '' }); draw(); };
     if (d.querySelector('#qPts')) d.querySelector('#qPts').onclick = () => {
       const m = ptsMax(o.totalCents);
-      rows.splice(0, rows.length, { method: 'points', amount: money(m), code: '' });
-      if (o.totalCents - m > 0) rows.push({ method: 'cash', amount: money(o.totalCents - m), code: '' });
+      rows.splice(0, rows.length, { method: 'points', amount: curPlain(m), code: '' });
+      if (o.totalCents - m > 0) rows.push({ method: 'cash', amount: curPlain(o.totalCents - m), code: '' });
       draw();
     };
     d.querySelector('#qAdd').onclick = () => { rows.push({ method: 'card', amount: diff < 0 ? money(-diff) : '', code: '' }); draw(); };
@@ -275,7 +289,8 @@ function payDialog(o) {
     d.querySelector('#payOk').onclick = async () => {
       try {
         const done = await api.orderPay(o.id, o.totalCents === 0 ? [] : rows.map(toPay));
-        dlgClose(); await afterOrder(); showReceipt(done.id);
+        dlgClose(); await afterOrder(); await showReceipt(done.id);
+        if (done.changeCents > 0) { $('msg').style.color = '#b91c1c'; $('msg').textContent = `المرجع للعميل: ${money(done.changeCents)} ${CUR.symbol}`; }
         if (usePts) api.custGet(cr.id).then((c) => flash(`رصيد ${c.name}: ${c.points} نقطة`)).catch(() => {});
       } catch (e) { d.querySelector('#payErr').textContent = errMsg(e); }
     };

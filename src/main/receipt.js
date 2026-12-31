@@ -14,7 +14,8 @@ function buildReceiptHTML(order, { width = 80 } = {}) {
     const vat = subtotal * (order.vatRate ?? 0);
     T = { subtotal, discount: order.discount || 0, vat, total: subtotal + vat - (order.discount || 0) };
   }
-  const pays = (order.payments || []).map((p) => `<tr><td colspan="2">${esc(p.method)}</td><td class="e">${money(p.amount)}</td></tr>`).join('');
+  // عند وجود مرجع: سطر النقدي يُعرض باسم «المستلم من العميل»
+  const pays = (order.payments || []).map((p) => (T.change && p.method === 'نقدي' ? { ...p, method: 'المستلم من العميل' } : p)).map((p) => `<tr><td colspan="2">${esc(p.method)}</td><td class="e">${money(p.amount)}</td></tr>`).join('');
   const cust = order.customer && (order.customer.name || order.customer.phone || order.customer.address)
     ? `<div class="meta">${esc(order.customer.name)} ${esc(order.customer.phone)}<br>${esc(order.customer.address)}</div>` : '';
   const L = order.loyalty;
@@ -42,7 +43,7 @@ function buildReceiptHTML(order, { width = 80 } = {}) {
    ${T.vat ? `<tr><td colspan="2">الضريبة (${Math.round((order.vatRate ?? 0) * 100)}%)</td><td class="e">${money(T.vat)}</td></tr>` : ''}
    ${T.deliveryFee ? `<tr><td colspan="2">أجرة التوصيل</td><td class="e">${money(T.deliveryFee)}</td></tr>` : ''}
    <tr class="tot"><td colspan="2">الإجمالي</td><td class="e">${money(T.total)}</td></tr>
-   ${pays}${T.change ? `<tr><td colspan="2">الباقي</td><td class="e">${money(T.change)}</td></tr>` : ''}
+   ${pays}${T.change ? `<tr class="tot"><td colspan="2">المرجع للعميل</td><td class="e">${money(T.change)}</td></tr>` : ''}
   </tfoot></table>
   <div class="foot">شكراً لزيارتكم</div>
   </body></html>`;
@@ -69,7 +70,7 @@ function buildShiftHTML(s, { width = 80, showExpected = true } = {}) {
   const dt = (iso) => (iso ? new Date(iso).toLocaleString('ar-IQ') : '-');
   const m = (c) => money((c || 0) / 100), row = (a, b, cls = '') => `<tr class="${cls}"><td>${a}</td><td class="e">${b}</td></tr>`;
   const PL = { cash: 'نقدي', card: 'بطاقة', other: 'أخرى' };
-  const moves = (s.moves || []).map((x) => row(`${x.type === 'in' ? 'إيداع' : 'مصروف'}: ${esc(x.reason)}`, (x.type === 'in' ? '+' : '-') + m(x.amountCents))).join('');
+  const moves = (s.moves || []).map((x) => row(`${x.type === 'in' ? 'إيداع' : x.isOwner ? 'سحب المالك' : 'مصروف'}: ${esc(x.reason)}`, (x.type === 'in' ? '+' : '-') + m(x.amountCents))).join('');
   return `<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><style>
   @page{margin:0}*{box-sizing:border-box}
   body{margin:0;padding:2mm;width:${width}mm;font:${width === 58 ? 12 : 14}px/1.4 Tahoma,Arial,sans-serif;color:#000;background:#fff}

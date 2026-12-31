@@ -61,12 +61,14 @@ const VIEWS = [
   { id: 'reservations', label: 'الحجوزات', perm: 'reservations', render: viewReservations },
   { id: 'shift', label: 'الوردية', perm: 'shift', render: viewShift },
   { id: 'reports', label: 'التقارير', perm: 'reports', render: viewReports },
+  { id: 'expenses', label: 'المصروفات', perm: 'expenses', render: viewExpenses },
   { id: 'inventory', label: 'المخزون', perm: 'inventory', render: viewInventory },
   { id: 'print', label: 'الطباعة', perm: 'print', render: viewPrint },
   { id: 'qrmenu', label: 'QR المنيو', perm: 'qrmenu', render: viewQrMenu },
   { id: 'waiter', label: 'تطبيق النادل', perm: 'qrmenu', render: viewWaiter },
   { id: 'menu', label: 'المنيو', perm: 'menu', render: viewMenu },
   { id: 'users', label: 'المستخدمون', perm: 'users.manage', render: viewUsers },
+  { id: 'backup', label: 'النسخ الاحتياطي', perm: 'settings', render: viewBackup },
   { id: 'audit', label: 'سجل العمليات', perm: 'audit.view', render: viewAudit },
 ];
 const can = (p) => me.perms.includes(p);

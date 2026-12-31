@@ -16,8 +16,10 @@ contextBridge.exposeInMainWorld('api', {
   shiftCurrent: call('shift:current'), shiftOpen: call('shift:open'), shiftMove: call('shift:move'), shiftClose: call('shift:close'),
   shiftRequire: call('shift:require'), shiftList: call('shift:list'), shiftGet: call('shift:get'), shiftHtml: call('shift:html'), shiftPrint: call('shift:print'),
   reportSales: call('report:sales'), reportExport: call('report:export'), reportDeep: call('report:deep'), reportExportDeep: call('report:exportDeep'),
+  // المصروفات وصافي الربح
+  expenseSummary: call('expense:summary'), expenseAdd: call('expense:add'), expenseRemove: call('expense:remove'), expenseMoveKind: call('expense:moveKind'),
   invList: call('inv:list'), invLow: call('inv:low'), invSave: call('inv:save'), invDelete: call('inv:delete'), invAdjust: call('inv:adjust'), invCount: call('inv:count'),
-  invRecipeSave: call('inv:recipeSave'), invMoves: call('inv:moves'), poList: call('po:list'), poSave: call('po:save'), poStatus: call('po:status'), poReceive: call('po:receive'),
+  invRecipeSave: call('inv:recipeSave'), invMoves: call('inv:moves'), poList: call('po:list'), poSave: call('po:save'), poStatus: call('po:status'), poReceive: call('po:receive'), prepSave: call('prep:save'), prepProduce: call('prep:produce'), menuBulkPrice: call('menu:bulkPrice'), menuImportPick: call('menu:importPick'), menuImportApply: call('menu:importApply'), menuTemplate: call('menu:template'), callList: call('call:list'), callAck: call('call:ack'), qrOrders: call('qrorder:pending'), qrApprove: call('qrorder:approve'), qrReject: call('qrorder:reject'), supplierList: call('supplier:list'), supplierPay: call('supplier:pay'), supplierUnpay: call('supplier:unpay'),
   custList: call('cust:list'), custGet: call('cust:get'), custFind: call('cust:find'), custSave: call('cust:save'), custActive: call('cust:active'), custPoints: call('cust:points'),
   loyaltyGet: call('loyalty:get'), loyaltySet: call('loyalty:set'),
   giftList: call('gift:list'), giftGet: call('gift:get'), giftIssue: call('gift:issue'), giftVoid: call('gift:void'),
@@ -26,7 +28,8 @@ contextBridge.exposeInMainWorld('api', {
   qrGet: call('qr:get'), qrSet: call('qr:set'), qrHtml: call('qr:html'), qrPrint: call('qr:print'),
   resList: call('res:list'), resSave: call('res:save'), resStatus: call('res:status'), resPending: call('res:pending'),
   deliveryConfig: call('delivery:config'), deliverySaveConfig: call('delivery:saveConfig'), deliveryDrivers: call('delivery:drivers'), deliverySaveDriver: call('delivery:saveDriver'),
-  deliveryRemoveDriver: call('delivery:removeDriver'), deliveryBoard: call('delivery:board'), deliveryAssign: call('delivery:assign'), deliveryStatus: call('delivery:status'), deliveryReport: call('delivery:report'),
+  deliveryRemoveDriver: call('delivery:removeDriver'), deliveryWhatsapp: call('delivery:whatsapp'), deliveryPending: call('delivery:pending'), deliverySettle: call('delivery:settle'), deliveryBoard: call('delivery:board'), deliveryAssign: call('delivery:assign'), deliveryStatus: call('delivery:status'), deliveryReport: call('delivery:report'),
+  backupInfo: call('backup:info'), backupNow: call('backup:now'), backupPickDir: call('backup:pickDir'), backupClearDir: call('backup:clearDir'), backupRestore: call('backup:restore'),
   listAudit: call('audit:list'),
   listPrinters: call('printers:list'), receiptHTML: call('receipt:html'), print: call('print:do'),
 });

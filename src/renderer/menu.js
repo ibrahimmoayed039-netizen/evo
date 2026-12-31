@@ -9,7 +9,13 @@ function drawMenu() {
   const T = [['items', 'الأصناف'], ['cats', 'التصنيفات'], ['groups', 'الإضافات']];
   $('content').innerHTML = `<h2>المنيو</h2>
    <div class="tabs">${T.map(([k, l]) => `<button data-t="${k}" class="${k === mTab ? 'on' : ''}">${l}</button>`).join('')}</div>
+   ${mTab === 'items' ? '<div class="tabs"><button class="sec" id="mBulk">تعديل الأسعار</button><button class="sec" id="mImp">استيراد من Excel</button><button class="sec" id="mTpl">تصدير القالب</button></div>' : ''}
    <div id="tabBody"></div><div id="mErr" class="err"></div>`;
+  if ($('mBulk')) {
+    $('mBulk').onclick = bulkDialog;
+    $('mImp').onclick = importMenu;
+    $('mTpl').onclick = async () => { try { if (await api.menuTemplate()) flash('حُفظ القالب'); } catch (e) { $('mErr').textContent = errMsg(e); } };
+  }
   document.querySelectorAll('[data-t]').forEach((b) => (b.onclick = () => { mTab = b.dataset.t; mEdit = null; mImg = ''; mImgCleared = false; mVars = null; drawMenu(); }));
   ({ items: drawItems, cats: drawCats, groups: drawGroups })[mTab]();
 }
@@ -17,6 +23,48 @@ const mrun = async (fn, keepEdit) => {
   try { await fn(); M = await api.menuGet(); if (!keepEdit) { mEdit = null; mImg = ''; mImgCleared = false; mVars = null; } drawMenu(); }
   catch (e) { $('mErr').textContent = errMsg(e); }
 };
+
+// ---------- تعديل الأسعار والاستيراد ----------
+function bulkDialog() {
+  const d = dlgOpen(`<h3>تعديل الأسعار</h3>
+   <label>التصنيف</label><select id="bpCat"><option value="">كل الأصناف</option>${M.categories.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select>
+   <label>نوع التعديل</label><select id="bpMode"><option value="percent">نسبة %</option><option value="amount">مبلغ (${CUR.symbol})</option></select>
+   <label>القيمة (سالبة للتخفيض)</label><input id="bpVal" type="number" step="any">
+   <label>تقريب لأقرب</label><select id="bpRound"><option value="250">250</option><option value="500">500</option><option value="1000">1000</option><option value="0">بلا تقريب</option></select>
+   <div id="bpView"></div><div id="bpErr" class="err"></div><button id="bpSee">معاينة</button><button id="bpOk" class="hide">تطبيق</button><button class="sec" id="bpNo">إلغاء</button>`);
+  const q = (s) => d.querySelector(s);
+  const args = () => ({ categoryId: q('#bpCat').value, mode: q('#bpMode').value, value: q('#bpVal').value, round: q('#bpRound').value });
+  const reset = () => { q('#bpOk').classList.add('hide'); q('#bpView').innerHTML = ''; q('#bpErr').textContent = ''; };
+  ['#bpCat', '#bpMode', '#bpVal', '#bpRound'].forEach((s) => (q(s).oninput = reset)); // أي تغيير يلزمه معاينة جديدة
+  q('#bpNo').onclick = dlgClose;
+  q('#bpSee').onclick = async () => {
+    reset();
+    try {
+      const { rows } = await api.menuBulkPrice(args());
+      q('#bpView').innerHTML = rows.length ? `<p>${rows.length} سعر سيتغير</p><div style="max-height:35vh;overflow:auto"><table class="tt">${rows.map((r) => `<tr><td>${esc(r.name)}</td><td>${money(r.from)}</td><td><b>${money(r.to)}</b></td></tr>`).join('')}</table></div>` : '<p class="muted">لا يتغير أي سعر.</p>';
+      q('#bpOk').classList.toggle('hide', !rows.length);
+    } catch (e) { q('#bpErr').textContent = errMsg(e); }
+  };
+  q('#bpOk').onclick = async () => {
+    q('#bpOk').disabled = true;
+    try { const { rows } = await api.menuBulkPrice(args(), true); dlgClose(); await viewMenu(); flash(`تغيّر ${rows.length} سعر`); } catch (e) { q('#bpOk').disabled = false; q('#bpErr').textContent = errMsg(e); }
+  };
+}
+async function importMenu() {
+  let res;
+  try { res = await api.menuImportPick(); } catch (e) { $('mErr').textContent = errMsg(e); return; }
+  if (!res) return;
+  const L = { new: 'جديد', update: 'تعديل السعر', same: 'بلا تغيير', skip: 'يُتجاوز' }, n = (a) => res.rows.filter((r) => r.action === a).length;
+  const d = dlgOpen(`<h3>معاينة الاستيراد</h3><p>جديد: ${n('new')} · تعديل سعر: ${n('update')} · بلا تغيير: ${n('same')} · متجاوَز: ${n('skip')}</p>
+   <div style="max-height:45vh;overflow:auto"><table class="tt">${res.rows.map((r) => `<tr><td>${r.line}</td><td>${esc(r.category)}</td><td>${esc(r.name)}</td><td>${r.price === null ? '' : money(r.price * 100)}</td><td class="${r.error ? 'err' : ''}">${esc(r.error || L[r.action])}</td></tr>`).join('')}</table></div>
+   <div id="imErr" class="err"></div>${n('new') + n('update') ? '<button id="imOk">استيراد</button>' : ''}<button class="sec" id="imNo">إلغاء</button>`);
+  d.querySelector('#imNo').onclick = dlgClose;
+  const ok = d.querySelector('#imOk');
+  if (ok) ok.onclick = async () => {
+    ok.disabled = true;
+    try { const r = await api.menuImportApply(); dlgClose(); await viewMenu(); flash(`أُضيف ${r.added} وعُدّل ${r.updated}`); } catch (e) { ok.disabled = false; d.querySelector('#imErr').textContent = errMsg(e); }
+  };
+}
 
 // ---------- الأصناف ----------
 function drawItems() {
@@ -52,9 +100,9 @@ function drawItems() {
    <table><tr><th></th><th>الصنف</th><th>التصنيف</th><th>السعر</th><th>الحالة</th><th></th></tr>
    ${list.map((i) => `<tr><td>${i.image ? `<img class="thumb" src="${esc(i.image)}">` : ''}</td><td>${esc(i.name)}</td>
     <td>${esc(M.categories.find((c) => c.id === i.categoryId)?.name)}</td><td>${(i.variants || []).length > 1 ? money(Math.min(...i.variants.map((v) => v.priceCents))) + ' – ' + money(Math.max(...i.variants.map((v) => v.priceCents))) : money(i.priceCents)}${(i.variants || []).length ? ` <small class="muted-l">${i.variants.length} أنواع</small>` : ''}</td>
-    <td>${i.active ? '' : 'مخفي '}${i.soldOut ? '<span class="so">نفد</span>' : ''}</td>
+    <td>${i.active ? '' : 'مخفي '}${tileOut(i) ? `<span class="so">نفد${i.autoSold || (i.variants || []).some((v) => v.autoSold) ? ' (تلقائي)' : ''}</span>` : ''}</td>
     <td><button class="sm" data-ed="${esc(i.id)}">تعديل</button>
-        <button class="sm sec" data-so="${esc(i.id)}">${i.soldOut ? 'متوفر' : 'نفد'}</button>
+        <button class="sm sec" data-so="${esc(i.id)}">${tileOut(i) ? 'متوفر' : 'نفد'}</button>
         <button class="sm danger" data-del="${esc(i.id)}">حذف</button></td></tr>`).join('')}</table>`;
   $('fCat').onchange = () => { mCat = $('fCat').value; drawMenu(); };
   $('iImg').onchange = () => { mImgCleared = false; pickImage($('iImg').files[0]); };
@@ -70,7 +118,7 @@ function drawItems() {
   })); };
   if ($('iCancel')) $('iCancel').onclick = () => { mEdit = null; mImg = ''; mImgCleared = false; mVars = null; drawMenu(); };
   document.querySelectorAll('[data-ed]').forEach((b) => (b.onclick = () => { mEdit = M.items.find((i) => i.id === b.dataset.ed); mImg = ''; mImgCleared = false; mVars = null; drawMenu(); scrollTo(0, 0); }));
-  document.querySelectorAll('[data-so]').forEach((b) => (b.onclick = () => { const it = M.items.find((i) => i.id === b.dataset.so); mrun(() => api.setSoldOut(it.id, !it.soldOut), true); }));
+  document.querySelectorAll('[data-so]').forEach((b) => (b.onclick = () => { const it = M.items.find((i) => i.id === b.dataset.so); mrun(() => api.setSoldOut(it.id, !tileOut(it)), true); }));
   document.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => confirm('حذف الصنف؟') && mrun(() => api.deleteItem(b.dataset.del))));
 }
 

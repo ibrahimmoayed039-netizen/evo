@@ -51,6 +51,11 @@ function init(file) {
     sql.exec("UPDATE orders SET delivery_status='delivered', delivered_at=COALESCE(paid_at, voided_at, created_at) WHERE type='delivery' AND status IN ('paid','void')");
     sql.exec("UPDATE orders SET delivery_status='preparing' WHERE type='delivery' AND status='open'");
   }
+  // تسوية السائق: متى صُرف أجره. الطلبات المدفوعة قبل هذه الميزة تُعدّ مصروفة الأجر
+  if (!has('driver_wage_paid_at')) {
+    sql.exec('ALTER TABLE orders ADD COLUMN driver_wage_paid_at TEXT');
+    sql.exec("UPDATE orders SET driver_wage_paid_at=delivered_at WHERE type='delivery' AND delivery_status='delivered' AND status='paid'");
+  }
   sql.exec('CREATE INDEX IF NOT EXISTS idx_orders_driver ON orders(driver_id)');
 }
 const close = () => { try { sql?.close(); } catch {} sql = null; };

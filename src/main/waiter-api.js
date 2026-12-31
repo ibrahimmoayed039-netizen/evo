@@ -8,6 +8,8 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const db = require('./db');
+const calls = require('./calls');
+const qrorders = require('./qrorders');
 const auth = require('./auth');
 const orders = require('./orders');
 const kitchen = require('./kitchen');
@@ -243,6 +245,27 @@ async function route(req, res) {
   }
 
   if (p === '/api/logout' && m === 'POST') { sessions.delete(s.token); return { ok: true }; }
+  if (p === '/api/calls' && m === 'GET') { need(user, 'tables'); return { calls: calls.list() }; }
+  const c = /^\/api\/calls\/(\d{1,12})\/ack$/.exec(p);
+  if (c && m === 'POST') { need(user, 'tables'); calls.ack(c[1]); return { ok: true }; }
+  // طلبات منيو QR: يوافق النادل وهو عند الطاولة فيتأكد من وجود الزبون
+  if (p === '/api/qr-orders' && m === 'GET') {
+    need(user, 'pos');
+    const list = auth.runAs(user, () => qrorders.pending());
+    return { orders: list.map((r) => ({ id: r.id, tableLabel: r.table, note: r.note, error: r.error || '', items: r.lines.map((l) => `${l.qty}× ${l.name}${l.mods.length ? ' (' + l.mods.map((x) => x.name).join('، ') + ')' : ''}`) })) };
+  }
+  const q = /^\/api\/qr-orders\/(\d{1,12})\/(approve|reject)$/.exec(p);
+  if (q && m === 'POST') {
+    need(user, 'pos');
+    if (q[2] === 'reject') { auth.runAs(user, () => qrorders.reject(Number(q[1]))); return { ok: true }; }
+    const o = auth.runAs(user, () => qrorders.approve(Number(q[1])));
+    let warning = '';
+    if (kitchen.enabled()) {
+      try { await auth.runAs(user, () => deps.sendToKitchen(o.id)); }
+      catch (e) { warning = `أضيف الطلب للفاتورة، لكن لم يُرسل للمطبخ: ${e.message}`; }
+    }
+    return { ok: true, warning };
+  }
   if (p === '/api/menu' && m === 'GET') return publicMenu();
   let im = /^\/api\/img\/([A-Za-z0-9-]{1,64})$/.exec(p);
   if (im && m === 'GET') {

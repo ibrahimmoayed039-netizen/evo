@@ -50,7 +50,8 @@ function cleanVariants(list, old = []) {
     const sku = String(v.sku ?? '').trim().slice(0, 40);
     if (sku) { if (skus.has(sku)) throw new Error(`الرمز «${sku}» مكرر`); skus.add(sku); }
     const prev = v.id && old.find((x) => x.id === v.id);
-    return { id: prev ? prev.id : uid(), name, priceCents: cents(v.price ?? (v.priceCents / 100)), costCents: cents(v.cost ?? ((v.costCents || 0) / 100)), sku, soldOut: !!v.soldOut, isDefault: !!v.isDefault };
+    return { id: prev ? prev.id : uid(), name, priceCents: cents(v.price ?? (v.priceCents / 100)), costCents: cents(v.cost ?? ((v.costCents || 0) / 100)), sku, soldOut: !!v.soldOut, isDefault: !!v.isDefault,
+      ...(prev && !!prev.soldOut === !!v.soldOut ? { autoSold: !!prev.autoSold, forceAvail: !!prev.forceAvail } : { autoSold: false, forceAvail: !v.soldOut && !!prev?.stockShort }), stockShort: !!prev?.stockShort };
   });
   if (vs.length) { const i = Math.max(0, vs.findIndex((v) => v.isDefault)); vs.forEach((v, n) => { v.isDefault = n === i; }); }
   return vs;
@@ -81,17 +82,22 @@ function deleteItem(id) {
   d.items = d.items.filter((x) => x.id !== id);
   db.save(); auth.audit('item_delete', it.name);
 }
+// قرار المستخدم يغلب التلقائي: «متوفر» أثناء النقص يبقيه متوفراً، و«نفد» اليدوي لا يُلغى تلقائياً
+const override = (x, v) => { x.soldOut = !!v; x.autoSold = false; x.forceAvail = !v && !!x.stockShort; };
+
 function setSoldOut(id, v) {
   const it = D().items.find((x) => x.id === id);
   if (!it) throw new Error('الصنف غير موجود');
-  it.soldOut = !!v; db.save(); auth.audit(v ? 'item_soldout' : 'item_available', it.name);
+  override(it, v);
+  if (!v) (it.variants || []).filter((x) => x.autoSold).forEach((x) => override(x, false));
+  db.save(); auth.audit(v ? 'item_soldout' : 'item_available', it.name);
 }
 
 function setVariantSoldOut(itemId, variantId, v) {
   const it = D().items.find((x) => x.id === itemId);
   const vr = it && (it.variants || []).find((x) => x.id === variantId);
   if (!vr) throw new Error('النوع غير موجود');
-  vr.soldOut = !!v; db.save(); auth.audit(v ? 'variant_soldout' : 'variant_available', `${it.name} · ${vr.name}`);
+  override(vr, v); db.save(); auth.audit(v ? 'variant_soldout' : 'variant_available', `${it.name} · ${vr.name}`);
 }
 
 function saveGroup({ id, name, required = false, multi = false, options = [] }) {

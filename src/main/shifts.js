@@ -26,6 +26,8 @@ function init() {
   if (!sql.prepare('PRAGMA table_info(orders)').all().some((c) => c.name === 'shift_id')) sql.exec('ALTER TABLE orders ADD COLUMN shift_id INTEGER');
   if (!sql.prepare('PRAGMA table_info(orders)').all().some((c) => c.name === 'void_shift_id')) sql.exec('ALTER TABLE orders ADD COLUMN void_shift_id INTEGER');
   sql.exec('CREATE INDEX IF NOT EXISTS idx_orders_shift ON orders(shift_id)');
+  // سحب المالك: يُخزَّن حركة خروج (out) بعلامة is_owner، فينقص الدرج ولا يُحسب مصروفاً
+  if (!sql.prepare('PRAGMA table_info(cash_moves)').all().some((c) => c.name === 'is_owner')) sql.exec('ALTER TABLE cash_moves ADD COLUMN is_owner INTEGER NOT NULL DEFAULT 0');
 }
 
 const sqlite = () => orders.raw();
@@ -46,11 +48,12 @@ function open(openingCash) {
 function addMove(type, amount, reason) {
   const s = openRow();
   if (!s) throw new Error('لا توجد وردية مفتوحة');
-  if (type !== 'in' && type !== 'out') throw new Error('نوع غير صالح');
+  if (!['in', 'out', 'draw'].includes(type)) throw new Error('نوع غير صالح');
+  const isOwner = type === 'draw' ? 1 : 0, dir = type === 'in' ? 'in' : 'out';
   const c = cents(amount); if (c <= 0) throw new Error('المبلغ يجب أن يكون أكبر من صفر');
   reason = text(reason, 120); if (!reason) throw new Error('اكتب السبب');
-  sqlite().prepare('INSERT INTO cash_moves(shift_id,type,amount_cents,reason,created_at,user_name) VALUES(?,?,?,?,?,?)').run(s.id, type, c, reason, new Date().toISOString(), auth.current()?.name || null);
-  auth.audit(type === 'in' ? 'cash_in' : 'cash_out', `وردية #${s.id}: ${cur.plain(c)} — ${reason}`);
+  sqlite().prepare('INSERT INTO cash_moves(shift_id,type,amount_cents,reason,created_at,user_name,is_owner) VALUES(?,?,?,?,?,?,?)').run(s.id, dir, c, reason, new Date().toISOString(), auth.current()?.name || null, isOwner);
+  auth.audit(isOwner ? 'owner_draw' : type === 'in' ? 'cash_in' : 'cash_out', `وردية #${s.id}: ${cur.plain(c)} — ${reason}`);
   return summary(s.id);
 }
 
@@ -66,7 +69,7 @@ function build(s) {
   const S = sql.prepare('SELECT * FROM orders WHERE shift_id=? AND paid_at IS NOT NULL').all(s.id);
   const R = sql.prepare("SELECT * FROM orders WHERE status='void' AND paid_at IS NOT NULL AND void_shift_id=?").all(s.id);
   const L = ledger(S, R);
-  const moves = sql.prepare('SELECT type, amount_cents AS amountCents, reason, created_at AS createdAt, user_name AS userName FROM cash_moves WHERE shift_id=? ORDER BY id').all(s.id);
+  const moves = sql.prepare('SELECT type, amount_cents AS amountCents, reason, created_at AS createdAt, user_name AS userName, is_owner AS isOwner FROM cash_moves WHERE shift_id=? ORDER BY id').all(s.id);
   const movesIn = moves.filter((m) => m.type === 'in').reduce((a, m) => a + m.amountCents, 0);
   const movesOut = moves.filter((m) => m.type === 'out').reduce((a, m) => a + m.amountCents, 0);
   const expectedCents = s.opening_cents + L.payments.cash.netCents + movesIn - movesOut;

@@ -9,11 +9,11 @@ const dvHm = (iso) => { const d = new Date(iso); return `${String(d.getHours()).
 async function viewDelivery() {
   $('content').classList.add('wide');
   const mgr = can('delivery.manage');
-  if (!mgr && DV.tab !== 'board') DV.tab = 'board';
-  const TABS = [['board', 'لوحة التوصيل'], ...(mgr ? [['drivers', 'السائقون'], ['wages', 'أجور السائقين'], ['pricing', 'أسعار التوصيل']] : [])];
+  if (!mgr && !['board', 'settle'].includes(DV.tab)) DV.tab = 'board';
+  const TABS = [['board', 'لوحة التوصيل'], ['settle', 'تسوية السائق'], ...(mgr ? [['drivers', 'السائقون'], ['wages', 'أجور السائقين'], ['pricing', 'أسعار التوصيل']] : [])];
   $('content').innerHTML = `<h2>التوصيل</h2><div class="tabs">${TABS.map(([k, l]) => `<button class="${DV.tab === k ? 'on' : ''}" data-dvt="${k}">${l}</button>`).join('')}</div><div id="dvBody"></div>`;
   document.querySelectorAll('[data-dvt]').forEach((b) => (b.onclick = () => { DV.tab = b.dataset.dvt; DV.edit = null; viewDelivery(); }));
-  try { await ({ board: dvBoard, drivers: dvDrivers, wages: dvWages, pricing: dvPricing }[DV.tab] || dvBoard)(); }
+  try { await ({ board: dvBoard, settle: dvSettle, drivers: dvDrivers, wages: dvWages, pricing: dvPricing }[DV.tab] || dvBoard)(); }
   catch (e) { $('dvBody').innerHTML = `<div class="card err">${esc(errMsg(e))}</div>`; }
 }
 
@@ -36,6 +36,7 @@ async function dvBoard() {
      <div class="ba">${r.status === 'preparing' ? `<button data-go="${r.id}" data-to="on_the_way">خرج للتوصيل ◀</button>` : ''}
       ${r.status === 'on_the_way' ? `<button data-go="${r.id}" data-to="delivered" style="background:#16a34a">تم التسليم ✓</button><button class="sec" data-go="${r.id}" data-to="preparing" title="رجوع">↩</button>` : ''}
       ${r.status === 'delivered' ? `<button class="sec" data-go="${r.id}" data-to="on_the_way" title="رجوع">↩</button>` : ''}
+      ${r.driverId && r.status !== 'delivered' ? `<button class="sec" data-wa="${r.id}">واتساب للسائق</button>` : ''}
       ${!r.paid ? `<button class="sec" data-open="${r.id}">فتح في الكاشير</button>` : ''}</div></div>`;
   };
   const col = (st) => { const rs = rows.filter((r) => r.status === st); return `<div class="dvcol ${st}"><h3>${DS_L[st]} <span>${rs.length}</span></h3>${rs.map(card).join('') || '<div class="muted">لا توجد طلبات</div>'}</div>`; };
@@ -47,6 +48,7 @@ async function dvBoard() {
   $('dvRef').onclick = viewDelivery;
   document.querySelectorAll('[data-as]').forEach((s) => (s.onchange = () => run(() => api.deliveryAssign(+s.dataset.as, s.value || null))));
   document.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => run(() => api.deliveryStatus(+b.dataset.go, b.dataset.to))));
+  document.querySelectorAll('[data-wa]').forEach((b) => (b.onclick = async () => { try { await api.deliveryWhatsapp(+b.dataset.wa); } catch (e) { $('dvErr').textContent = errMsg(e); } }));
   document.querySelectorAll('[data-open]').forEach((b) => (b.onclick = async () => { try { resume(await api.orderGet(+b.dataset.open)); } catch (e) { $('dvErr').textContent = errMsg(e); } }));
 }
 

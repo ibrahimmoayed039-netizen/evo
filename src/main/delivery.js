@@ -140,4 +140,59 @@ function report({ from, to } = {}) {
   return { from, to, drivers: list, totals: { deliveries: sum('deliveries'), feeCents: sum('feeCents'), wageCents: sum('wageCents'), netFeeCents: sum('netFeeCents'), unpaidCents: sum('unpaidCents') } };
 }
 
-module.exports = { config, saveConfig, feeFor, drivers, saveDriver, removeDriver, board, assign, setStatus, report };
+// ---------- التسوية النقدية مع السائق ----------
+// orders: طلبات سلّمها ولم تُدفع (نقدها بيده) · wages: أجور لم تُصرف له
+function pending(driverId) {
+  const q = (where) => orders.raw().prepare(`SELECT id FROM orders WHERE type='delivery' AND status!='void' AND delivery_status='delivered' AND driver_id=? AND ${where} ORDER BY id`).all(driverId).map((r) => orders.get(r.id));
+  const list = q("status='open'").map((o) => ({ id: o.id, number: o.number, customer: o.customer?.name || '', totalCents: o.totalCents }));
+  const wages = q('driver_wage_cents>0 AND driver_wage_paid_at IS NULL');
+  return { orders: list, wageCents: wages.reduce((s, o) => s + o.driverWageCents, 0), wageIds: wages.map((o) => o.id) };
+}
+// يسجّل الطلبات المختارة مدفوعة نقداً في الوردية المفتوحة، ويصرف الأجر من الدرج إن طُلب
+function settle({ driverId, orderIds = [], payWage = false } = {}) {
+  const d = drv().find((x) => x.id === driverId); if (!d) throw new Error('السائق غير موجود');
+  const shifts = require('./shifts');
+  if (!shifts.currentId()) throw new Error('افتح وردية أولاً (من صفحة «الوردية»)');
+  const p = pending(driverId), ids = new Set(orderIds);
+  const chosen = p.orders.filter((o) => ids.has(o.id));
+  if (chosen.length !== ids.size) throw new Error('تغيّرت الطلبات؛ حدّث الصفحة');
+  const wageCents = payWage ? p.wageCents : 0;
+  if (!chosen.length && !wageCents) throw new Error('لا يوجد ما يُسوّى');
+  // طلب إجماليه صفر يُدفع بلا دفعات
+  chosen.forEach((o) => orders.pay(o.id, o.totalCents > 0 ? [{ method: 'cash', amount: o.totalCents / 100 }] : []));
+  if (wageCents) {
+    shifts.addMove('out', wageCents / 100, `أجر السائق ${d.name}`);
+    // is_settle: ينقص الدرج ولا يُحسب مصروفاً ثانية (الأجر محسوب من الطلبات نفسها)
+    orders.raw().prepare('UPDATE cash_moves SET is_settle=1 WHERE id=(SELECT MAX(id) FROM cash_moves)').run();
+    const mark = orders.raw().prepare('UPDATE orders SET driver_wage_paid_at=? WHERE id=?');
+    p.wageIds.forEach((id) => mark.run(new Date().toISOString(), id));
+  }
+  const cashCents = chosen.reduce((s, o) => s + o.totalCents, 0);
+  auth.audit('driver_settle', `${d.name}: ${chosen.length} طلب، نقد ${cur.plain(cashCents)}، أجر ${cur.plain(wageCents)}`);
+  return { count: chosen.length, cashCents, wageCents, netCents: cashCents - wageCents };
+}
+
+// ---------- إرسال العنوان للسائق عبر واتساب ----------
+// يحوّل الرقم العراقي (07…) إلى الصيغة الدولية، ويقبل الأرقام العربية
+function waNumber(phone) {
+  let n = String(phone || '').replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/\D/g, '').replace(/^00/, '');
+  if (/^07\d{9}$/.test(n)) n = '964' + n.slice(1);
+  if (!/^[1-9]\d{9,14}$/.test(n)) throw new Error('رقم هاتف السائق غير صالح؛ عدّله من تبويب «السائقون»');
+  return n;
+}
+function whatsappUrl(id) {
+  const o = mustDelivery(id), d = drv().find((x) => x.id === o.driverId);
+  if (!d) throw new Error('عيّن سائقاً أولاً');
+  const c = o.customer || {};
+  const msg = [
+    `طلب توصيل #${o.number}`,
+    `الزبون: ${c.name || '-'}`,
+    `الهاتف: ${c.phone || '-'}`,
+    `العنوان: ${[o.deliveryZone, c.address].filter(Boolean).join(' - ') || '-'}`,
+    o.status === 'paid' ? 'مدفوع - لا تستلم مبلغاً' : `المطلوب استلامه: ${cur.plain(o.totalCents)} د.ع`,
+    o.note ? `ملاحظة: ${o.note}` : '',
+  ].filter(Boolean).join('\n');
+  return `https://wa.me/${waNumber(d.phone)}?text=${encodeURIComponent(msg)}`;
+}
+
+module.exports = { whatsappUrl, pending, settle, config, saveConfig, feeFor, drivers, saveDriver, removeDriver, board, assign, setStatus, report };

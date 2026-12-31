@@ -1,5 +1,15 @@
 // شاشة المطبخ KDS + إدارة المحطات (تعتمد على $ و esc و errMsg و can من renderer.js، و dlgOpen/dlgClose/flash من pos.js)
-let KD = { station: '', timer: null, seen: new Set(), first: true };
+let KD = { station: '', timer: null, seen: new Set(), first: true, sum: false };
+// مجموع المطلوب تحضيره (جديد + قيد التحضير). الإضافات أو الملاحظة المختلفة سطر مستقل
+function kdSummary(rows) {
+  const m = new Map();
+  rows.filter((t) => t.status === 'new' || t.status === 'preparing').forEach((t) => t.items.filter((i) => !i.rejected).forEach((i) => {
+    const extra = [...(i.mods || []), i.note].filter(Boolean).join('، '), k = i.name + '|' + extra;
+    const x = m.get(k) || { name: i.name, extra, qty: 0 };
+    x.qty += i.qty; m.set(k, x);
+  }));
+  return [...m.values()].sort((a, b) => b.qty - a.qty);
+}
 const KD_ACTIONS = {
   new: [['start', 'بدء'], ['ready', 'جاهز']],
   preparing: [['ready', 'جاهز'], ['back', '↩']],
@@ -16,12 +26,13 @@ async function viewKds() {
   if (KD.station && !stations.some((s) => s.id === KD.station)) KD.station = '';
   KD.seen = new Set(); KD.first = true;
   $('content').innerHTML = `<h2>المطبخ</h2>
-   <div class="tabs"><button data-ks="" class="${KD.station ? '' : 'on'}">كل المحطات</button>${stations.map((s) => `<button data-ks="${esc(s.id)}" class="${KD.station === s.id ? 'on' : ''}">${esc(s.name)}</button>`).join('')}
+   <div class="tabs"><button class="sec" id="kdSum">${KD.sum ? 'إخفاء الملخص' : 'ملخص الكميات'}</button><button data-ks="" class="${KD.station ? '' : 'on'}">كل المحطات</button>${stations.map((s) => `<button data-ks="${esc(s.id)}" class="${KD.station === s.id ? 'on' : ''}">${esc(s.name)}</button>`).join('')}
     ${can('kitchen') ? '<button class="sec" id="kdMgr">إدارة المحطات</button>' : ''}
     ${KDS_ONLY ? '<button class="sec" id="kdClose">إغلاق هذه النافذة</button>' : '<button class="sec" id="kdWin" title="تفتح ملء الشاشة على الشاشة الثانية إن وُجدت">نافذة مستقلة (شاشة ثانية)</button>'}</div>
    ${stations.length ? '' : '<div class="card">لم تُعرَّف محطات بعد. ' + (can('kitchen') ? 'اضغط «إدارة المحطات» لإضافة أول محطة، وبعدها يظهر زر «إرسال للمطبخ» في الكاشير.' : 'اطلب من المدير إضافتها.') + '</div>'}
-   <div id="kdBoard" class="kds"></div><div id="kdErr" class="err"></div>`;
+   <div id="kdTotals"></div><div id="kdBoard" class="kds"></div><div id="kdErr" class="err"></div>`;
   document.querySelectorAll('[data-ks]').forEach((b) => (b.onclick = () => { KD.station = b.dataset.ks; viewKds(); }));
+  $('kdSum').onclick = () => { KD.sum = !KD.sum; viewKds(); };
   if ($('kdMgr')) $('kdMgr').onclick = () => stationsDialog(stations);
   if ($('kdClose')) $('kdClose').onclick = () => window.close();
   if ($('kdWin')) $('kdWin').onclick = async () => {
@@ -37,15 +48,17 @@ async function refreshKds() {
   try { rows = await api.kitchenBoard(KD.station || undefined); } catch (e) { if ($('kdErr')) $('kdErr').textContent = errMsg(e); return; }
   if (!$('kdBoard')) return;
   $('kdErr').textContent = '';
+  $('kdTotals').innerHTML = !KD.sum ? '' : `<div class="card" style="display:flex;flex-wrap:wrap;gap:16px;font-size:22px">${kdSummary(rows).map((x) => `<span><b>${esc(x.name)} × ${x.qty}</b>${x.extra ? ` <small class="muted">(${esc(x.extra)})</small>` : ''}</span>`).join('') || '<span class="muted">لا شيء قيد التحضير</span>'}</div>`;
   const fresh = rows.filter((t) => t.status === 'new' && !KD.seen.has(t.id));
   if (fresh.length && !KD.first) beep();
   rows.forEach((t) => KD.seen.add(t.id)); KD.first = false;
+  // زر «نفد» بلا الصنف so: ذاك يلوّن النص بالأحمر فيختفي فوق خلفية danger
   $('kdBoard').innerHTML = rows.map((t) => {
     const m = Math.max(0, Math.floor((Date.now() - new Date(t.createdAt)) / 60000));
     return `<div class="kt ${t.status} ${m >= 20 ? 'late' : m >= 10 ? 'warn' : ''}" data-tk="${t.id}">
      <div class="kh"><b>#${t.orderNumber}${t.batch > 1 ? ` · دفعة ${t.batch}` : ''}</b><span>${esc(t.type)}${t.tableLabel ? ' ' + esc(t.tableLabel) : ''}</span><span class="tm">${m} د</span></div>
      ${KD.station ? '' : `<div class="ks">${esc(t.stationName)}</div>`}${t.status === 'cancelled' ? '<div class="err"><b>ملغاة</b></div>' : ''}
-     <ul>${t.items.map((i, n) => `<li class="${i.rejected ? 'rj' : ''}"><b>${i.qty}×</b> ${i.rejected ? `<s>${esc(i.name)}</s> <small class="err"><b>ملغى: ${esc(i.rejected.reason)}</b></small>` : esc(i.name)}${i.itemId && !i.rejected && t.status !== 'cancelled' && can('kitchen.view') ? ` <button class="sm ${i.soldOut ? 'sec' : 'danger'} so" data-so="${t.id}:${n}">${i.soldOut ? 'متوفر' : 'نفد'}</button>` : ''}${i.itemId && !i.rejected && ['new', 'preparing'].includes(t.status) && can('kitchen.view') ? ` <button class="sm sec" data-rj="${t.id}:${n}">إلغاء</button>` : ''}${i.soldOut ? ' <small class="err"><b>نفد في المنيو</b></small>' : ''}${i.mods.length ? `<small>+ ${esc(i.mods.join('، '))}</small>` : ''}${i.note ? `<small><b>** ${esc(i.note)}</b></small>` : ''}</li>`).join('')}</ul>
+     <ul>${t.items.map((i, n) => `<li class="${i.rejected ? 'rj' : ''}"><b>${i.qty}×</b> ${i.rejected ? `<s>${esc(i.name)}</s> <small class="err"><b>ملغى: ${esc(i.rejected.reason)}</b></small>` : esc(i.name)}${i.itemId && !i.rejected && t.status !== 'cancelled' && can('kitchen.view') ? ` <button class="sm ${i.soldOut ? 'sec' : 'danger'}" data-so="${t.id}:${n}">${i.soldOut ? 'متوفر' : 'نفد'}</button>` : ''}${i.itemId && !i.rejected && ['new', 'preparing'].includes(t.status) && can('kitchen.view') ? ` <button class="sm sec" data-rj="${t.id}:${n}">إلغاء</button>` : ''}${i.soldOut ? ' <small class="err"><b>نفد في المنيو</b></small>' : ''}${i.mods.length ? `<small>+ ${esc(i.mods.join('، '))}</small>` : ''}${i.note ? `<small><b>** ${esc(i.note)}</b></small>` : ''}</li>`).join('')}</ul>
      <div class="ba">${KD_ACTIONS[t.status].map(([a, l]) => `<button class="${a === 'back' ? 'sec sm' : ''}" data-a="${a}" data-id="${t.id}">${l}</button>`).join('')}<button class="sec sm" data-rp="${t.id}" title="إعادة طباعة">🖨</button></div></div>`;
   }).join('') || '<div class="muted">لا توجد تذاكر</div>';
   document.querySelectorAll('#kdBoard [data-a]').forEach((b) => (b.onclick = async () => {

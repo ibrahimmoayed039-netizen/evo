@@ -1,7 +1,7 @@
 // صفحة المخزون: مكوّنات، وصفات، جرد، مشتريات، حركات (تعتمد على $ و esc و errMsg و can من renderer.js، و money/dlgOpen/dlgClose/flash من pos.js و fmtT من shift.js)
 let INV = { tab: 'stock', d: null, menu: null };
 const UNIT_L = { g: 'جرام', ml: 'مل', pcs: 'حبة' };
-const REASON_L = { initial: 'رصيد افتتاحي', sale: 'بيع', void: 'إرجاع (إلغاء)', purchase: 'شراء', adjust: 'إضافة', waste: 'هدر', count: 'جرد' };
+const REASON_L = { initial: 'رصيد افتتاحي', sale: 'بيع', void: 'إرجاع (إلغاء)', purchase: 'شراء', adjust: 'إضافة', waste: 'هدر', count: 'جرد', prep: 'تحضير' };
 const PO_L = { draft: 'مسودة', ordered: 'تم الطلب', received: 'مستلم', cancelled: 'ملغى' };
 const nz = (x) => String(Number((+x).toFixed(3)));
 const qtyFmt = (q, unit) => {
@@ -24,7 +24,7 @@ async function viewInventory() {
    ${low.length ? `<div class="card warnb">⚠ مواد وصلت للحد الأدنى أو أقل: ${low.map((i) => `<b>${esc(i.name)}</b> (${qtyFmt(i.qty, i.unit)})`).join('، ')}</div>` : ''}
    <div id="invBody"></div><div id="invErr" class="err"></div>`;
   document.querySelectorAll('[data-it]').forEach((b) => (b.onclick = () => { INV.tab = b.dataset.it; viewInventory(); }));
-  try { await ({ stock: tabStock, recipes: tabRecipes, count: tabCount, po: tabPo, moves: tabMoves }[INV.tab])(d, m); } catch (e) { $('invErr').textContent = errMsg(e); }
+  try { await ({ stock: tabStock, recipes: tabRecipes, count: tabCount, po: tabPo, sup: tabSuppliers, prep: tabPreps, moves: tabMoves }[INV.tab])(d, m); } catch (e) { $('invErr').textContent = errMsg(e); }
 }
 const invFail = (e) => { const x = $('invErr'); if (x) x.textContent = errMsg(e); };
 
@@ -160,7 +160,7 @@ function stockDetail(i, usage = {}, daily = {}) {
 // اقتراح أمر شراء للنواقص: يرفع كل مكوّن إلى ضعف حدّه الأدنى، ويُجمَّع حسب المورّد
 function reorderPlan(d) {
   const groups = {};
-  d.ingredients.filter((i) => i.active && i.minQty > 0 && i.qty <= i.minQty).forEach((i) => {
+  d.ingredients.filter((i) => i.active && !d.preps?.[i.id] && i.minQty > 0 && i.qty <= i.minQty).forEach((i) => {
     const need = Math.ceil(i.minQty * 2 - i.qty); if (need <= 0) return;
     (groups[i.supplier || ''] ||= []).push({ ing: i, qty: need, totalPrice: Math.round(need * i.unitCostCents) / 100 });
   });
@@ -251,14 +251,14 @@ function recipeDialog(item, vr = null) {
   const draw = () => {
     const unitC = (r) => ings.find((i) => i.id === r.ingredientId)?.unitCostCents || 0;
     const c = Math.round(rows.reduce((s, r) => s + (+r.qty || 0) * unitC(r), 0));
-    const dlg = dlgOpen(`<h3>مكوّنات: ${esc(item.name)}${vr ? ' · ' + esc(vr.name) : ''}</h3><p class="muted">الكميات لحبة واحدة، بالوحدة الأساسية.</p>
-     ${rows.map((r, k) => `<div class="prow"><select data-ri="${k}" style="width:auto;flex:2">${ingOpts(ings, r.ingredientId)}</select><input data-rq="${k}" type="number" min="0" step="any" value="${esc(r.qty)}"><button class="sm danger" data-rx="${k}">✕</button></div>`).join('') || '<div class="muted">لا مكوّنات</div>'}
+    const dlg = dlgOpen(`<h3>مكوّنات: ${esc(item.name)}${vr ? ' · ' + esc(vr.name) : ''}</h3><p class="muted">الكميات لحبة واحدة، بالوحدة الأساسية. علّم «أساسي» على المكوّن الذي يُوقف الصنف عند نفاده.</p>
+     ${rows.map((r, k) => `<div class="prow"><select data-ri="${k}" style="width:auto;flex:2">${ingOpts(ings, r.ingredientId)}</select><input data-rq="${k}" type="number" min="0" step="any" value="${esc(r.qty)}"><label class="chk" title="إذا نفد يُعلَّم الصنف نافداً"><input type="checkbox" data-re="${k}" ${r.essential ? 'checked' : ''}> أساسي</label><button class="sm danger" data-rx="${k}">✕</button></div>`).join('') || '<div class="muted">لا مكوّنات</div>'}
      <p>تكلفة الوصفة: <b>${money(c)}</b> — سعر البيع ${money(price)}${price ? ` — هامش الربح <b>${Math.round(((price - c) / price) * 100)}%</b>` : ''}</p>
      <div class="drow"><label>خصم المخزون</label><select id="rcMode"><option value="auto" ${mode === 'auto' ? 'selected' : ''}>تلقائي عند البيع</option><option value="manual" ${mode === 'manual' ? 'selected' : ''}>يدوي</option></select></div>
      ${rows.length ? `<div class="drow"><label>ماذا يحدث عند بيع</label><input id="rcSim" type="number" min="1" max="99" value="${sim}" style="max-width:80px"></div>
      <table class="tt"><tr><td></td><td>قبل</td><td>الخصم</td><td>بعد</td></tr>${rows.map((r) => { const ing = ings.find((i) => i.id === r.ingredientId); if (!ing) return ''; const dq = (+r.qty || 0) * sim; return `<tr><td>${esc(ing.name)}</td><td>${qtyFmt(ing.qty, ing.unit)}</td><td>−${nz(dq)}</td><td>${qtyFmt(ing.qty - dq, ing.unit)}</td></tr>`; }).join('')}</table>` : ''}
      <div id="rcErr" class="err"></div><div class="acts"><button class="sec" id="rcAdd">+ مكوّن</button><button id="rcOk">حفظ الوصفة</button><button class="sec" id="rcNo">إلغاء</button></div>`);
-    const sync = () => { dlg.querySelectorAll('[data-ri]').forEach((s) => (rows[+s.dataset.ri].ingredientId = s.value)); dlg.querySelectorAll('[data-rq]').forEach((x) => (rows[+x.dataset.rq].qty = x.value)); mode = dlg.querySelector('#rcMode').value; if (dlg.querySelector('#rcSim')) sim = Math.max(1, Math.min(99, +dlg.querySelector('#rcSim').value || 1)); };
+    const sync = () => { dlg.querySelectorAll('[data-ri]').forEach((s) => (rows[+s.dataset.ri].ingredientId = s.value)); dlg.querySelectorAll('[data-rq]').forEach((x) => (rows[+x.dataset.rq].qty = x.value)); dlg.querySelectorAll('[data-re]').forEach((x) => (rows[+x.dataset.re].essential = x.checked)); mode = dlg.querySelector('#rcMode').value; if (dlg.querySelector('#rcSim')) sim = Math.max(1, Math.min(99, +dlg.querySelector('#rcSim').value || 1)); };
     dlg.querySelector('#rcAdd').onclick = () => { sync(); const used = new Set(rows.map((r) => r.ingredientId)), f = ings.find((i) => i.active && !used.has(i.id)); if (!f) { dlg.querySelector('#rcErr').textContent = 'لا توجد مكوّنات أخرى'; return; } rows.push({ ingredientId: f.id, qty: '' }); draw(); };
     dlg.querySelectorAll('[data-rx]').forEach((b) => (b.onclick = () => { sync(); rows.splice(+b.dataset.rx, 1); draw(); }));
     dlg.querySelectorAll('[data-ri],[data-rq]').forEach((x) => (x.onchange = () => { sync(); draw(); }));
@@ -267,7 +267,7 @@ function recipeDialog(item, vr = null) {
     dlg.querySelector('#rcOk').onclick = async () => {
       sync();
       try {
-        await api.invRecipeSave(item.id, rows.map((r) => ({ ingredientId: r.ingredientId, qty: r.qty })), vr ? vr.id : undefined);
+        await api.invRecipeSave(item.id, rows.map((r) => ({ ingredientId: r.ingredientId, qty: r.qty, essential: !!r.essential })), vr ? vr.id : undefined);
         if (mode !== (item.stockMode === 'manual' ? 'manual' : 'auto')) await api.saveItem({ id: item.id, name: item.name, categoryId: item.categoryId, price: item.priceCents / 100, image: item.image, stationId: item.stationId, modifierGroupIds: item.modifierGroupIds, active: item.active, stockMode: mode });
         dlgClose(); viewInventory();
       } catch (e) { dlg.querySelector('#rcErr').textContent = errMsg(e); }
@@ -352,12 +352,79 @@ function poDialog(po, d) {
 function receiveDialog(po) {
   const dlg = dlgOpen(`<h3>استلام أمر شراء #${po.number}</h3><p class="muted">عدّل الكمية المستلمة فعلاً وسعرها إن اختلفت (كمية 0 = لم تصل). يُحدَّث رصيد المخزون وتكلفة المكوّن بالمتوسط المرجّح.</p>
    ${po.lines.map((l) => `<div class="prow"><b style="flex:2">${esc(l.name)}</b><input data-rq="${l.id}" type="number" min="0" step="any" value="${l.qty}" title="الكمية (${UNIT_L[l.unit]})"><input data-rp="${l.id}" type="number" min="0" step="any" value="${nz((l.qty * l.unitCostCents) / 100)}" title="إجمالي السعر"></div>`).join('')}
+   <div class="drow"><label>المدفوع الآن</label><input id="rvPaid" type="number" min="0" step="any" placeholder="كامل المبلغ"><label class="chk"><input type="checkbox" id="rvDrawer"> من الدرج</label></div>
+   <p class="muted">اتركه فارغاً إن دفعت كامل المبلغ، أو اكتب 0 للشراء الآجل.</p>
    <div id="rvErr" class="err"></div><div class="acts"><button id="rvOk">تأكيد الاستلام</button><button class="sec" id="rvNo">إلغاء</button></div>`);
   dlg.querySelector('#rvNo').onclick = dlgClose;
   dlg.querySelector('#rvOk').onclick = async () => {
     const lines = po.lines.map((l) => ({ lineId: l.id, qty: dlg.querySelector(`[data-rq="${l.id}"]`).value, totalPrice: dlg.querySelector(`[data-rp="${l.id}"]`).value }));
-    try { await api.poReceive(po.id, lines); dlgClose(); viewInventory(); } catch (e) { dlg.querySelector('#rvErr').textContent = errMsg(e); }
+    try { await api.poReceive(po.id, lines, { amount: dlg.querySelector('#rvPaid').value, drawer: dlg.querySelector('#rvDrawer').checked }); dlgClose(); viewInventory(); } catch (e) { dlg.querySelector('#rvErr').textContent = errMsg(e); }
   };
+}
+
+// ---------- التحضيرات ----------
+function tabPreps(d) {
+  const L = d.ingredients.filter((i) => d.preps[i.id]);
+  $('invBody').innerHTML = `<p class="muted">مثل الصلصة أو العجينة: عرّف وصفة الدفعة، ثم سجّل «تصنيع» عند كل تحضير. بعدها أضفه إلى وصفات الأصناف كأي مكوّن.</p>
+   <button id="prNew">+ تحضير</button>
+   <table><tr><th>التحضير</th><th>المتوفر</th><th>ناتج الدفعة</th><th></th></tr>
+   ${L.map((i) => `<tr><td>${esc(i.name)}</td><td>${qtyFmt(i.qty, i.unit)}</td><td>${qtyFmt(i.prepYield, i.unit)}</td><td><button class="sm" data-pm="${esc(i.id)}">تصنيع</button> <button class="sm sec" data-pe="${esc(i.id)}">الوصفة</button></td></tr>`).join('')}</table>
+   ${L.length ? '' : '<div class="card">لا توجد تحضيرات. أضف التحضير أولاً كمكوّن من تبويب «المخزون» ثم اضغط «+ تحضير».</div>'}`;
+  const by = (id) => d.ingredients.find((i) => i.id === id);
+  $('prNew').onclick = () => prepDialog(d, null);
+  document.querySelectorAll('[data-pe]').forEach((b) => (b.onclick = () => prepDialog(d, by(b.dataset.pe))));
+  document.querySelectorAll('[data-pm]').forEach((b) => (b.onclick = () => produceDialog(d, by(b.dataset.pm))));
+}
+function prepDialog(d, prep) {
+  const ings = d.ingredients, free = ings.filter((i) => i.active && !d.preps[i.id]);
+  if (!prep && !free.length) return flash('أضف التحضير كمكوّن من تبويب «المخزون» أولاً');
+  let id = prep ? prep.id : free[0].id, y = prep ? prep.prepYield : '', rows = prep ? d.preps[prep.id].map((r) => ({ ...r })) : [];
+  const draw = () => {
+    const dlg = dlgOpen(`<h3>وصفة التحضير</h3>
+     <div class="drow"><label>التحضير</label>${prep ? `<b>${esc(prep.name)}</b>` : `<select id="pdId">${ingOpts(free, id)}</select>`}<label>ناتج الدفعة</label><input id="pdY" type="number" min="0" step="any" value="${esc(y)}"></div>
+     ${rows.map((r, k) => `<div class="prow"><select data-pi="${k}" style="width:auto;flex:2">${ingOpts(ings.filter((i) => i.id !== id), r.ingredientId)}</select><input data-pq="${k}" type="number" min="0" step="any" value="${esc(r.qty)}"><button class="sm danger" data-px="${k}">✕</button></div>`).join('') || '<div class="muted">أضف مكوّنات الدفعة</div>'}
+     <div id="pdErr" class="err"></div><div class="acts"><button class="sec" id="pdAdd">+ مكوّن</button><button id="pdOk">حفظ</button><button class="sec" id="pdNo">إلغاء</button></div>`);
+    const sync = () => { if (!prep) id = dlg.querySelector('#pdId').value; y = dlg.querySelector('#pdY').value; dlg.querySelectorAll('[data-pi]').forEach((s) => (rows[+s.dataset.pi].ingredientId = s.value)); dlg.querySelectorAll('[data-pq]').forEach((x) => (rows[+x.dataset.pq].qty = x.value)); };
+    if (!prep) dlg.querySelector('#pdId').onchange = () => { sync(); draw(); };
+    dlg.querySelector('#pdAdd').onclick = () => { sync(); const used = new Set([id, ...rows.map((r) => r.ingredientId)]), f = ings.find((i) => i.active && !used.has(i.id)); if (!f) { dlg.querySelector('#pdErr').textContent = 'لا توجد مكوّنات أخرى'; return; } rows.push({ ingredientId: f.id, qty: '' }); draw(); };
+    dlg.querySelectorAll('[data-px]').forEach((b) => (b.onclick = () => { sync(); rows.splice(+b.dataset.px, 1); draw(); }));
+    dlg.querySelector('#pdNo').onclick = dlgClose;
+    dlg.querySelector('#pdOk').onclick = async () => { sync(); try { await api.prepSave(id, y, rows); dlgClose(); viewInventory(); } catch (e) { dlg.querySelector('#pdErr').textContent = errMsg(e); } };
+  };
+  draw();
+}
+function produceDialog(d, prep) {
+  const dlg = dlgOpen(`<h3>تصنيع: ${esc(prep.name)}</h3><div class="drow"><label>الكمية المصنوعة (${UNIT_L[prep.unit]})</label><input id="pmQ" type="number" min="0" step="any" value="${esc(prep.prepYield)}"></div>
+   <div id="pmView"></div><div id="pmErr" class="err"></div><div class="acts"><button id="pmOk">تأكيد</button><button class="sec" id="pmNo">إلغاء</button></div>`);
+  const view = () => { const f = (+dlg.querySelector('#pmQ').value || 0) / prep.prepYield; dlg.querySelector('#pmView').innerHTML = `<table class="tt"><tr><td></td><td>الخصم</td><td>يبقى</td></tr>${d.preps[prep.id].map((r) => { const i = d.ingredients.find((x) => x.id === r.ingredientId), left = i.qty - r.qty * f; return `<tr><td>${esc(i.name)}</td><td>${qtyFmt(r.qty * f, i.unit)}</td><td class="${left < 0 ? 'err' : ''}">${qtyFmt(left, i.unit)}</td></tr>`; }).join('')}</table>`; };
+  view(); dlg.querySelector('#pmQ').oninput = view;
+  dlg.querySelector('#pmNo').onclick = dlgClose;
+  dlg.querySelector('#pmOk').onclick = async () => { const b = dlg.querySelector('#pmOk'); b.disabled = true; try { await api.prepProduce(prep.id, dlg.querySelector('#pmQ').value); dlgClose(); viewInventory(); } catch (e) { b.disabled = false; dlg.querySelector('#pmErr').textContent = errMsg(e); } };
+}
+
+// ---------- المورّدون ----------
+async function tabSuppliers() {
+  const L = await api.supplierList(), due = L.reduce((t, s) => t + Math.max(0, s.dueCents), 0);
+  $('invBody').innerHTML = `<div class="kpis"><div class="kpi ${due ? 'warn' : ''}"><small>مجموع الديون للمورّدين</small><b>${money(due)} <small>${CUR.symbol}</small></b></div></div>
+   <table><tr><th>المورّد</th><th>المشتريات</th><th>المدفوع</th><th>الباقي</th><th></th></tr>
+   ${L.map((s, n) => `<tr><td>${esc(s.supplier || 'بدون مورّد')}</td><td>${money(s.purchasedCents)}</td><td>${money(s.paidCents)}</td><td class="${s.dueCents > 0 ? 'err' : 'ok'}">${money(s.dueCents)}</td><td><button class="sm" data-sp="${n}">السجل والدفع</button></td></tr>`).join('')}</table>
+   ${L.length ? '' : '<div class="card">لا توجد مشتريات مستلمة بعد.</div>'}`;
+  document.querySelectorAll('[data-sp]').forEach((b) => (b.onclick = () => supplierDialog(L[+b.dataset.sp])));
+}
+function supplierDialog(s) {
+  const dlg = dlgOpen(`<h3>${esc(s.supplier || 'بدون مورّد')}</h3><p>الباقي: <b>${money(s.dueCents)}</b></p>
+   ${s.dueCents > 0 ? `<div class="drow"><label>دفعة</label><input id="spAmount" type="number" min="0" step="any"><label>ملاحظة</label><input id="spNote" maxlength="200"><label class="chk"><input type="checkbox" id="spDrawer"> من الدرج</label></div>` : ''}
+   <h4>المشتريات</h4><table class="tt">${s.orders.map((o) => `<tr><td>${esc(fmtT(o.at))}</td><td>أمر شراء #${o.number}</td><td>${money(o.cents)}</td></tr>`).join('')}</table>
+   <h4>الدفعات</h4><table class="tt">${s.payments.map((x) => `<tr><td>${esc(fmtT(x.at))}</td><td>${esc(x.note)}${x.moveId ? ' (من الدرج)' : ''}</td><td>${money(x.cents)}</td><td><button class="sm danger" data-un="${x.id}">حذف</button></td></tr>`).join('') || '<tr><td class="muted">لا توجد دفعات</td></tr>'}</table>
+   <div id="spErr" class="err"></div><div class="acts">${s.dueCents > 0 ? '<button id="spOk">تسجيل الدفعة</button>' : ''}<button class="sec" id="spNo">إغلاق</button></div>`);
+  const run = async (fn) => { try { await fn(); dlgClose(); viewInventory(); } catch (e) { dlg.querySelector('#spErr').textContent = errMsg(e); } };
+  dlg.querySelector('#spNo').onclick = dlgClose;
+  if (s.dueCents > 0) dlg.querySelector('#spOk').onclick = () => run(() => api.supplierPay({ supplier: s.supplier, amount: dlg.querySelector('#spAmount').value, note: dlg.querySelector('#spNote').value, drawer: dlg.querySelector('#spDrawer').checked }));
+  // تأكيد بضغطة ثانية قبل الحذف
+  dlg.querySelectorAll('[data-un]').forEach((b) => (b.onclick = () => {
+    if (b.dataset.sure) return run(() => api.supplierUnpay(Number(b.dataset.un)));
+    b.dataset.sure = '1'; b.textContent = 'تأكيد الحذف';
+  }));
 }
 
 // ---------- الحركات ----------
