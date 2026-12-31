@@ -73,6 +73,13 @@ fun App(vm: WaiterViewModel) {
         if (vm.notice != null) { delay(4000); vm.notice = null }
     }
     if (vm.askBattery) BatteryDialog(vm)
+    vm.calls.firstOrNull()?.takeIf { vm.alerts.isEmpty() }?.let { c ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(c.title) },
+            confirmButton = { TextButton(onClick = { vm.ackCall(c) }) { Text("أنا ذاهب") } },
+        )
+    }
     vm.alerts.firstOrNull()?.let { a ->
         // يظهر فوق أي شاشة (الطاولات أو الطلب) حتى يضغط النادل «حسناً»
         AlertDialog(

@@ -94,6 +94,21 @@ fun JSONObject.toOrder() = OrderInfo(
     },
 )
 
+/** طلب أرسله الزبون من منيو QR وينتظر الموافقة */
+data class QrOrder(val id: Long, val tableLabel: String, val items: List<String>, val note: String, val error: String)
+
+fun JSONObject.toQrOrder() = QrOrder(
+    id = getLong("id"), tableLabel = optString("tableLabel", ""), note = optString("note", ""), error = optString("error", ""),
+    items = getJSONArray("items").let { a -> List(a.length()) { a.getString(it) } },
+)
+
+/** نداء زبون من منيو QR: kind = waiter أو bill */
+data class TableCall(val id: Long, val tableLabel: String, val kind: String) {
+    val title get() = (if (kind == "bill") "يطلب الحساب" else "يطلب النادل") + " · طاولة " + tableLabel
+}
+
+fun JSONObject.toCall() = TableCall(id = getLong("id"), tableLabel = optString("tableLabel", ""), kind = optString("kind", "waiter"))
+
 fun JSONObject.toAlert() = KitchenAlert(
     id = getLong("id"), orderNumber = getInt("orderNumber"), tableLabel = optString("tableLabel", ""), type = optString("type", ""),
     itemName = getString("itemName"), qty = getInt("qty"), reason = getString("reason"),

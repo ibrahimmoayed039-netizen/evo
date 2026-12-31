@@ -1,0 +1,28 @@
+// الشراء الآجل وديون المورّدين
+const { ok, eq, throws, done } = require('./harness');
+const S = '../src/main/';
+const db = require(S + 'db'), auth = require(S + 'auth'), orders = require(S + 'orders'), shifts = require(S + 'shifts'), inv = require(S + 'inventory'), ex = require(S + 'expenses'), { ymd } = require(S + 'reports');
+db.init(); orders.init(':memory:'); shifts.init(); ex.init(); inv.init();
+auth.setupOwner('المالك', '1234'); auth.login(db.get().users[0].id, '1234');
+const ing = inv.save({ name: 'رز', unit: Object.keys(inv.list().units)[0], unitCost: 1000 });
+const mk = (supplier) => inv.poSave({ supplier, lines: [{ ingredientId: ing.id, qty: 10 }] });
+const today = ymd(new Date()), sum = () => ex.summary({ from: today, to: today }), due = () => inv.suppliers()[0].dueCents;
+throws(() => inv.poReceive(mk('').id, undefined, { amount: 0 }), /المورّد/, 'الآجل يحتاج مورّداً');
+const po = mk('أبو علي');
+throws(() => inv.poReceive(po.id, undefined, { amount: 99999 }), /أكبر/, 'دفع زائد');
+throws(() => inv.poReceive(po.id, undefined, { amount: 100, drawer: true }), /وردية/, 'الدرج يحتاج وردية');
+eq(inv.list().ingredients[0].qty, 0, 'الفشل لا يضيف للمخزون');
+inv.poReceive(po.id, undefined, { amount: 0 });
+eq(due(), 1000000, 'كله دين'); eq(sum().generalCents, 0, 'الآجل ليس مصروفاً بعد');
+inv.supplierPay({ supplier: 'أبو علي', amount: 4000 });
+eq(due(), 600000, 'الباقي'); eq(sum().generalCents, 400000, 'المدفوع مصروف');
+shifts.open(50000);
+inv.supplierPay({ supplier: 'أبو علي', amount: 1000, drawer: true });
+eq(sum().generalCents, 500000, 'دفعة الدرج تُحسب'); eq(sum().drawerCents, 0, 'ولا تتكرر');
+eq(shifts.summary(shifts.currentId()).expectedCents, 4900000, 'الدرج ينقص');
+throws(() => ex.setMoveKind(sum().moves[0].id, 'expense'), /دفعة مورّد/, 'لا يعاد تصنيفها');
+throws(() => inv.supplierPay({ supplier: 'أبو علي', amount: 999999 }), /أكبر/, 'أكثر من الباقي');
+inv.supplierUnpay(inv.suppliers()[0].payments[0].id);
+eq(due(), 600000, 'الحذف يعيد الدين'); eq(shifts.summary(shifts.currentId()).expectedCents, 5000000, 'والدرج'); eq(sum().generalCents, 400000, 'والمصروف');
+ok(inv.suppliers()[0].payments.length === 1, 'دفعة واحدة باقية');
+done();

@@ -46,7 +46,7 @@ const ctx = {
   },
 };
 vm.createContext(ctx);
-for (const f of ['currency.js', 'pos.js', 'delivery.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/renderer', f), 'utf8'), ctx, { filename: f });
+for (const f of ['currency.js', 'pos.js', 'delivery.js', 'delivery-settle.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/renderer', f), 'utf8'), ctx, { filename: f });
 ctx.flash = (m) => flashes.push(m); // pos.js يعرّف flash حقيقية؛ نستبدلها بنسخة تلتقط الرسائل
 const tick = () => new Promise((r) => setTimeout(r, 30));
 const clean = (h, m) => ok(h.length > 100 && !/undefined|NaN|\[object|Infinity/.test(h), m + ' بلا undefined/NaN');

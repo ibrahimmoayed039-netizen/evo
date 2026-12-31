@@ -1,0 +1,25 @@
+// تعديل الأسعار دفعة واحدة والاستيراد من Excel / CSV
+const { ok, eq, throws, done } = require('./harness');
+const fs = require('fs');
+const S = '../src/main/';
+const db = require(S + 'db'), auth = require(S + 'auth'), menu = require(S + 'menu'), tools = require(S + 'menu-tools');
+db.init(); auth.setupOwner('المالك', '1234'); auth.login(db.get().users[0].id, '1234');
+menu.saveCategory({ name: 'وجبات' });
+const cat = db.get().categories[0].id, item = (n) => db.get().items.find((i) => i.name === n);
+menu.saveItem({ categoryId: cat, name: 'قوزي', price: 20000 });
+menu.saveItem({ categoryId: cat, name: 'بيتزا', price: 5000, variants: [{ name: 'صغير', price: 5000, isDefault: true }, { name: 'كبير', price: 8000 }] });
+const p = tools.bulkPrice({ mode: 'percent', value: 10, round: 250 });
+eq(p.rows.length, 3, 'معاينة'); eq(item('قوزي').priceCents, 2000000, 'المعاينة لا تغيّر');
+tools.bulkPrice({ mode: 'percent', value: 10, round: 250 }, true);
+eq(item('قوزي').priceCents, 2200000, 'زيادة'); eq(item('بيتزا').priceCents, 550000, 'الافتراضي'); eq(item('بيتزا').variants[1].priceCents, 875000, 'مقرّب');
+throws(() => tools.bulkPrice({ mode: 'amount', value: -90000 }, true), /غير صالح/, 'سعر سالب');
+eq(item('قوزي').priceCents, 2200000, 'لا تطبيق جزئي');
+const csv = Buffer.from('\uFEFFالسعر;التصنيف;الصنف\r\n"25,000";وجبات;قوزي\r\n٣٠٠٠;مشروبات;"عصير ""طبيعي""" \r\nabc;وجبات;خطأ\r\n1000;وجبات;بيتزا\r\n');
+const rows = tools.plan(tools.readSheet(csv));
+eq(rows.map((r) => r.action).join(), 'update,new,skip,skip', 'الخطة');
+const r = tools.applyImport(tools.readSheet(csv));
+eq(r.added, 1, 'جديد'); eq(item('قوزي').priceCents, 2500000, 'تحديث'); eq(item('عصير "طبيعي"').priceCents, 300000, 'أرقام عربية');
+const x = tools.plan(tools.readSheet(fs.readFileSync(__dirname + '/fixtures/menu.xlsx')));
+eq(x.map((y) => `${y.category}:${y.name}:${y.price}`).join('|'), 'حلويات:كنافة & قشطة:4500|وجبات:كباب:12000', 'xlsx');
+ok(tools.template().includes('"قوزي",25000'), 'القالب');
+done();

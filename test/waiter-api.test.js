@@ -135,6 +135,15 @@ const login = async (name, pin) => call('POST', '/api/login', { id: U(name), pin
 
   // أمان
   token = (await login('سالم', '2222')).j.token;
+  // طلبات QR: يوافق عليها النادل من هاتفه
+  const qro = require(S + 'qrorders');
+  qro.create(T1.id || db.get().tables[0].id, { lines: [{ itemId: byName('بيتزا').id, variantId: byName('بيتزا').variants[0].id, qty: 1 }] });
+  r = await call('GET', '/api/qr-orders'); eq(r.s, 200, 'قائمة طلبات QR'); eq(r.j.orders.length, 1, 'طلب واحد');
+  const qid = r.j.orders[0].id;
+  r = await call('POST', `/api/qr-orders/${qid}/approve`, {}); eq(r.s, 200, 'موافقة النادل ' + JSON.stringify(r.j)); eq(r.j.warning, '', 'وصل المطبخ');
+  r = await call('POST', `/api/qr-orders/${qid}/approve`, {}); eq(r.s, 400, 'لا موافقة مرتين');
+  eq(auth.current().name, 'المالك', 'جلسة الشاشة لم تتغير');
+
   let big = await fetch(`https://127.0.0.1:${PORT}/api/orders`, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ lines: [], pad: 'x'.repeat(70000) }) }); eq(big.status, 413, 'حجم كبير مرفوض');
   big = await fetch(`https://127.0.0.1:${PORT}/api/orders`, { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: '{bad' }); eq(big.status, 400, 'JSON فاسد');
   r = await call('GET', '/other'); eq(r.s, 404, 'مسار غير api');

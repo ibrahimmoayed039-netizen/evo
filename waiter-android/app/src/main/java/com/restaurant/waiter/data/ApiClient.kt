@@ -127,6 +127,25 @@ class ApiClient {
 
     suspend fun ackAlert(id: Long) { request("POST", "/api/alerts/$id/ack", JSONObject()) }
 
+    suspend fun calls(): List<TableCall> = try {
+        request("GET", "/api/calls").getJSONArray("calls").objects().map { it.toCall() }
+    } catch (e: ApiException) {
+        if (e.code == 404) emptyList() else throw e
+    }
+
+    suspend fun ackCall(id: Long) { request("POST", "/api/calls/$id/ack", JSONObject()) }
+
+    suspend fun qrOrders(): List<QrOrder> = try {
+        request("GET", "/api/qr-orders").getJSONArray("orders").objects().map { it.toQrOrder() }
+    } catch (e: ApiException) {
+        if (e.code == 404) emptyList() else throw e
+    }
+
+    /** يرجع تحذيراً إن أضيف الطلب ولم يصل المطبخ */
+    suspend fun approveQr(id: Long): String = request("POST", "/api/qr-orders/$id/approve", JSONObject()).optString("warning", "")
+
+    suspend fun rejectQr(id: Long) { request("POST", "/api/qr-orders/$id/reject", JSONObject()) }
+
     suspend fun served(ticketId: Long) { request("POST", "/api/tickets/$ticketId/served", JSONObject()) }
 
     suspend fun requestBill(orderId: Long): OrderInfo =

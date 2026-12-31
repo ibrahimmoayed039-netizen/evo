@@ -1,0 +1,47 @@
+// الطلب من الطاولة عبر منيو QR
+const { ok, eq, done } = require('./harness');
+const S = '../src/main/';
+const db = require(S + 'db'), auth = require(S + 'auth'), menu = require(S + 'menu'), orders = require(S + 'orders'), shifts = require(S + 'shifts'), qrmenu = require(S + 'qrmenu'), qrorders = require(S + 'qrorders'), tables = require(S + 'tables');
+(async () => {
+  db.init(); orders.init(':memory:'); shifts.init();
+  auth.setupOwner('المالك', '1234'); auth.login(db.get().users[0].id, '1234');
+  menu.saveCategory({ name: 'وجبات' });
+  menu.saveItem({ categoryId: db.get().categories[0].id, name: 'قوزي', price: 20000 });
+  tables.save({ name: '1', area: 'الصالة', seats: 4 });
+  const t = db.get().tables[0].id, itemId = db.get().items[0].id, port = 39517, url = `http://127.0.0.1:${port}/api/order`;
+  const post = (body, type = 'application/json') => fetch(url, { method: 'POST', headers: { 'Content-Type': type, Connection: 'close' }, body: JSON.stringify(body) });
+  const body = { tableId: t, lines: [{ itemId, qty: 2, priceCents: 1 }] };
+  await qrmenu.setConfig({ enabled: true, port });
+  eq((await post(body)).status, 405, 'معطّل افتراضياً');
+  await qrmenu.setConfig({ enabled: true, port, ordering: true });
+  eq((await post(body, 'text/plain')).status, 415, 'النوع');
+  const r = await post(body); eq(r.status, 200, 'استلام');
+  const { token } = await r.json();
+  eq(orders.list?.({})?.length || 0, 0, 'لا طلب قبل الموافقة');
+  const p = qrorders.pending();
+  eq(p.length, 1, 'بانتظار الموافقة'); eq(p[0].lines[0].unitCents, 2000000, 'السعر من الخادم');
+  const o = qrorders.approve(p[0].id);
+  eq(o.table, '1', 'طلب على الطاولة'); eq(qrorders.status(token).status, 'approved', 'حالة الزبون');
+  let again = false; try { qrorders.approve(p[0].id); } catch { again = true; } ok(again, 'لا موافقة مرتين');
+  menu.setSoldOut(itemId, true);
+  eq((await post(body)).status, 400, 'النافد مرفوض');
+  const call = () => fetch(`http://127.0.0.1:${port}/api/call`, { method: 'POST', headers: { 'Content-Type': 'application/json', Connection: 'close' }, body: JSON.stringify({ tableId: t, kind: 'bill' }) });
+  eq((await call()).status, 405, 'النداء معطّل افتراضياً');
+  await qrmenu.setConfig({ enabled: true, port, calls: true });
+  eq((await call()).status, 200, 'نداء'); eq((await call()).status, 200, 'مكرر');
+  const calls = require(S + 'calls');
+  eq(calls.list().length, 1, 'لا يتكرر'); eq(calls.list()[0].tableLabel, '1', 'الطاولة');
+  calls.ack(calls.list()[0].id); eq(calls.list().length, 0, 'تم');
+  // موافقة النادل من هاتفه، والكاشير غير مسجّل دخوله
+  menu.setSoldOut(itemId, false);
+  auth.saveUser?.({ name: 'كرار', role: 'waiter', pin: '5555' });
+  const waiter = db.get().users.find((u) => u.role === 'waiter') || db.get().users[0];
+  auth.logout();
+  qrorders.create(t, { lines: [{ itemId, qty: 1 }] });
+  const req = auth.runAs(waiter, () => qrorders.pending())[0];
+  eq(req.lines.length, 1, 'يراه النادل');
+  auth.runAs(waiter, () => qrorders.approve(req.id));
+  eq(qrorders.pending().length, 0, 'عولج');
+  await qrmenu.stop();
+  done();
+})();

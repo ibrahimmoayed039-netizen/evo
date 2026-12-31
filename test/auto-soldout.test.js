@@ -1,0 +1,23 @@
+// «نفد» التلقائي من المخزون مع التجاوز اليدوي
+const { ok, throws, done } = require('./harness');
+const S = '../src/main/';
+const db = require(S + 'db'), auth = require(S + 'auth'), menu = require(S + 'menu'), orders = require(S + 'orders'), shifts = require(S + 'shifts'), inv = require(S + 'inventory');
+db.init(); orders.init(':memory:'); inv.init(); shifts.init();
+auth.setupOwner('المالك', '1234'); auth.login(db.get().users[0].id, '1234');
+menu.saveCategory({ name: 'وجبات' });
+menu.saveItem({ categoryId: db.get().categories[0].id, name: 'قوزي', price: 20000 });
+const item = () => db.get().items[0];
+const ing = inv.save({ name: 'رز', unit: Object.keys(inv.list().units)[0], qty: 2 });
+const sell = () => orders.save({ type: 'takeaway', lines: [{ itemId: item().id, qty: 1 }] });
+inv.recipeSave(item().id, [{ ingredientId: ing.id, qty: 3 }]);
+ok(!item().soldOut, 'غير الأساسي لا يوقف الصنف');
+inv.recipeSave(item().id, [{ ingredientId: ing.id, qty: 3, essential: true }]);
+ok(item().soldOut && item().autoSold, 'النقص يوقف الصنف');
+throws(sell, /نفد/, 'لا يُباع');
+menu.setSoldOut(item().id, false); inv.refreshSoldOut();
+ok(!item().soldOut, 'التجاوز اليدوي يبقى');
+inv.adjust(ing.id, 'add', 10); ok(!item().forceAvail, 'التجاوز يسقط عند توفر الرصيد');
+inv.adjust(ing.id, 'waste', 10, 'تلف'); ok(item().soldOut, 'يُوقف من جديد');
+inv.adjust(ing.id, 'add', 10); ok(!item().soldOut, 'يعود تلقائياً');
+menu.setSoldOut(item().id, true); inv.adjust(ing.id, 'add', 1); ok(item().soldOut, 'النفاد اليدوي لا يُلغى');
+done();

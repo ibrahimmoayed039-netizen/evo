@@ -12,7 +12,9 @@ import androidx.core.app.NotificationManagerCompat
 import com.restaurant.waiter.MainActivity
 import com.restaurant.waiter.R
 import com.restaurant.waiter.data.KitchenAlert
+import com.restaurant.waiter.data.QrOrder
 import com.restaurant.waiter.data.ReadyTicket
+import com.restaurant.waiter.data.TableCall
 
 object Notifier {
     private const val CH_READY = "ready"
@@ -92,6 +94,45 @@ object Notifier {
             .build()
         try { nm.notify(2_000_000 + (a.id % 1_000_000).toInt(), n) } catch (e: SecurityException) {}
     }
+
+    private fun callId(id: Long) = 3_000_000 + (id % 1_000_000).toInt()
+
+    fun call(ctx: Context, c: TableCall) {
+        val nm = NotificationManagerCompat.from(ctx)
+        if (!nm.areNotificationsEnabled()) return
+        val n = NotificationCompat.Builder(ctx, CH_READY)
+            .setSmallIcon(R.drawable.ic_notify)
+            .setContentTitle(c.title)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
+            .setAutoCancel(true)
+            .setContentIntent(open(ctx))
+            .build()
+        try { nm.notify(callId(c.id), n) } catch (e: SecurityException) {}
+    }
+
+    fun cancelCall(ctx: Context, id: Long) = NotificationManagerCompat.from(ctx).cancel(callId(id))
+
+    private fun qrId(id: Long) = 4_000_000 + (id % 1_000_000).toInt()
+
+    fun qrOrder(ctx: Context, o: QrOrder) {
+        val nm = NotificationManagerCompat.from(ctx)
+        if (!nm.areNotificationsEnabled()) return
+        val n = NotificationCompat.Builder(ctx, CH_READY)
+            .setSmallIcon(R.drawable.ic_notify)
+            .setContentTitle("طلب جديد · طاولة " + o.tableLabel)
+            .setContentText(o.items.joinToString("، "))
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
+            .setAutoCancel(true)
+            .setContentIntent(open(ctx))
+            .build()
+        try { nm.notify(qrId(o.id), n) } catch (e: SecurityException) {}
+    }
+
+    fun cancelQr(ctx: Context, id: Long) = NotificationManagerCompat.from(ctx).cancel(qrId(id))
 
     fun cancel(ctx: Context, ticketId: Long) = NotificationManagerCompat.from(ctx).cancel(idOf(ticketId))
 

@@ -23,6 +23,7 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.restaurant.waiter.data.Fmt
+import com.restaurant.waiter.data.QrOrder
 import com.restaurant.waiter.data.ReadyTicket
 import com.restaurant.waiter.data.TableInfo
 import com.restaurant.waiter.data.Tls
@@ -162,6 +163,15 @@ fun TablesScreen(vm: WaiterViewModel) {
             TextButton(onClick = { vm.logout() }) { Text("خروج", color = Color.White) }
         }
         if (vm.offline) Banner("لا يوجد اتصال بجهاز الكاشير. جارٍ إعادة المحاولة…", Danger)
+        if (vm.qrOrders.isNotEmpty()) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 280.dp).background(Color(0xFFFEF3C7)).verticalScroll(rememberScrollState()).padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text("طلبات الزبائن (تأكد من الزبون ثم وافق)", fontWeight = FontWeight.Bold, color = Color(0xFF92400E))
+                vm.qrOrders.forEach { o -> key(o.id) { QrRow(o, { vm.approveQr(o) }, { vm.rejectQr(o) }) } }
+            }
+        }
         if (vm.ready.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().background(Color(0xFFDCFCE7)).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("جاهز للتقديم", fontWeight = FontWeight.Bold, color = Color(0xFF166534))
@@ -185,6 +195,21 @@ fun TablesScreen(vm: WaiterViewModel) {
 @Composable
 fun Banner(text: String, color: Color) {
     Text(text, color = Color.White, modifier = Modifier.fillMaxWidth().background(color).padding(8.dp), textAlign = TextAlign.Center, fontSize = 13.sp)
+}
+
+@Composable
+private fun QrRow(o: QrOrder, onApprove: () -> Unit, onReject: () -> Unit) {
+    var sure by remember { mutableStateOf(false) } // الرفض بضغطتين
+    Column(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(10.dp)).padding(8.dp)) {
+        Text("طاولة " + o.tableLabel, fontWeight = FontWeight.Bold)
+        o.items.forEach { Text(it, fontSize = 14.sp) }
+        if (o.note.isNotBlank()) Text("ملاحظة: " + o.note, fontSize = 13.sp, color = Color.DarkGray)
+        if (o.error.isNotBlank()) Text(o.error, fontSize = 13.sp, color = Danger)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onApprove, enabled = o.error.isBlank()) { Text("موافقة") }
+            TextButton(onClick = { if (sure) onReject() else sure = true }) { Text(if (sure) "تأكيد الرفض" else "رفض", color = Danger) }
+        }
+    }
 }
 
 @Composable

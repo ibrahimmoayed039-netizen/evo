@@ -13,6 +13,8 @@ import com.restaurant.waiter.data.AppState
 import com.restaurant.waiter.data.Discovery
 import com.restaurant.waiter.data.Prefs
 import com.restaurant.waiter.data.SeenAlerts
+import com.restaurant.waiter.data.SeenCalls
+import com.restaurant.waiter.data.SeenQr
 import com.restaurant.waiter.data.SeenReady
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,12 +56,18 @@ class ReadyService : Service() {
     private suspend fun loop(prefs: Prefs) {
         val api = ApiClient().also { it.base = prefs.server; it.pin = prefs.pin; it.token = prefs.token }
         val shown = mutableSetOf<Long>()
+        val shownCalls = mutableSetOf<Long>()
+        val shownQr = mutableSetOf<Long>()
         var fails = 0
         while (scope.isActive) {
             delay(if (fails == 0) 5000L else minOf(30000L, 5000L * (fails + 1)))
             if (AppState.foreground) {
                 shown.forEach { Notifier.cancel(this, it) }
                 shown.clear()
+                shownCalls.forEach { Notifier.cancelCall(this, it) }
+                shownCalls.clear()
+                shownQr.forEach { Notifier.cancelQr(this, it) }
+                shownQr.clear()
                 continue
             }
             try {
@@ -71,6 +79,14 @@ class ReadyService : Service() {
                 val al = api.alerts()
                 val freshAlerts = SeenAlerts.fresh(al.map { it.id }).toSet()
                 al.filter { it.id in freshAlerts }.forEach { Notifier.alert(this, it) }
+                val qr = api.qrOrders()
+                val freshQr = SeenQr.fresh(qr.map { it.id }).toSet()
+                qr.filter { it.id in freshQr }.forEach { Notifier.qrOrder(this, it); shownQr += it.id }
+                shownQr.filter { id -> qr.none { it.id == id } }.forEach { Notifier.cancelQr(this, it); shownQr -= it }
+                val calls = api.calls()
+                val freshCalls = SeenCalls.fresh(calls.map { it.id }).toSet()
+                calls.filter { it.id in freshCalls }.forEach { Notifier.call(this, it); shownCalls += it.id }
+                shownCalls.filter { id -> calls.none { it.id == id } }.forEach { Notifier.cancelCall(this, it); shownCalls -= it }
             } catch (e: ApiException) {
                 if (e.code == 401 || e.code == 495) {
                     prefs.token = ""

@@ -42,6 +42,8 @@ class WaiterViewModel(app: Application) : AndroidViewModel(app) {
     var menu by mutableStateOf<Menu?>(null); private set
     var ready by mutableStateOf<List<ReadyTicket>>(emptyList()); private set
     var alerts by mutableStateOf<List<KitchenAlert>>(emptyList()); private set
+    var calls by mutableStateOf<List<TableCall>>(emptyList()); private set
+    var qrOrders by mutableStateOf<List<QrOrder>>(emptyList()); private set
     var existing by mutableStateOf<OrderInfo?>(null); private set
     var target by mutableStateOf<Target?>(null); private set
     var cart by mutableStateOf<List<CartLine>>(emptyList()); private set
@@ -178,7 +180,7 @@ class WaiterViewModel(app: Application) : AndroidViewModel(app) {
             loggedIn = true
             prefs.lastUser = s.id
             prefs.token = token
-            SeenReady.reset(); SeenAlerts.reset()
+            SeenReady.reset(); SeenAlerts.reset(); SeenCalls.reset(); SeenQr.reset()
             ReadyService.start(getApplication())
             checkBattery()
             val m = api.menu()
@@ -253,12 +255,24 @@ class WaiterViewModel(app: Application) : AndroidViewModel(app) {
         val al = api.alerts()
         if (SeenAlerts.fresh(al.map { it.id }).isNotEmpty()) beep()
         alerts = al
+        val cl = api.calls()
+        if (SeenCalls.fresh(cl.map { it.id }).isNotEmpty()) beep()
+        calls = cl
+        val qr = api.qrOrders()
+        if (SeenQr.fresh(qr.map { it.id }).isNotEmpty()) beep()
+        qrOrders = qr
     }
 
     /** النادل قرأ تنبيه المطبخ: نؤكد للخادم فيختفي من كل الأجهزة */
     fun ackAlert(a: KitchenAlert) {
         alerts = alerts.filter { it.id != a.id }
         launchApi(false) { api.ackAlert(a.id) }
+    }
+
+    /** النادل استجاب للنداء: يختفي من كل الأجهزة */
+    fun ackCall(c: TableCall) {
+        calls = calls.filter { it.id != c.id }
+        launchApi(false) { api.ackCall(c.id) }
     }
 
     private suspend fun refreshExisting() {
@@ -387,6 +401,23 @@ class WaiterViewModel(app: Application) : AndroidViewModel(app) {
     fun requestBill() {
         val o = existing ?: return
         launchApi { existing = api.requestBill(o.id); notice = "تم طلب الحساب للطاولة"; refreshBoard() }
+    }
+
+    fun approveQr(o: QrOrder) {
+        qrOrders = qrOrders.filter { it.id != o.id }
+        launchApi(false) {
+            try {
+                val warning = api.approveQr(o.id)
+                if (warning.isNotBlank()) error = warning
+            } finally {
+                refreshBoard() // إن فشلت الموافقة يعود الطلب للقائمة
+            }
+        }
+    }
+
+    fun rejectQr(o: QrOrder) {
+        qrOrders = qrOrders.filter { it.id != o.id }
+        launchApi(false) { try { api.rejectQr(o.id) } finally { refreshBoard() } }
     }
 
     fun served(t: ReadyTicket) {

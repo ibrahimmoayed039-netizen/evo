@@ -21,6 +21,7 @@ src/main/permissions.js الأدوار والصلاحيات
 src/main/db.js         تخزين محلي JSON (data.json في userData)
 src/main/orders.js     الطلبات والدفع والنقل/الدمج/التقسيم (SQLite: orders.db)
 src/main/tables.js     مخطط الطاولات (data.json → tables)
+src/main/backup.js     النسخ الاحتياطي والاسترجاع (ملف .posbak فيه data.json + orders.db)؛ الواجهة renderer/backup.js
 src/main/shifts.js     الورديات: فتح/إغلاق، حركات الصندوق، جرد (جداول shifts و cash_moves في orders.db)
 src/main/reports.js    تقارير المبيعات + دفتر المبيعات/المرتجعات (مشترك مع الورديات) + تصدير CSV
 src/main/inventory.js  المخزون: مكوّنات، وصفات، خصم تلقائي، جرد، هدر، أوامر شراء (جداول ingredients/recipe_lines/stock_moves/purchase_orders/po_lines)
@@ -281,3 +282,6 @@ _السجل الكامل في تاريخ git؛ وتفاصيل كل مرحلة ف
 - `src/renderer/fonts.css` + `fonts/`: خطوط محلية (IBM Plex Sans Arabic للنص، Reem Kufi للعناوين والأرقام الكبيرة) برخصة SIL OFL، بلا اتصال بالإنترنت.
 - `src/renderer/luxury.css`: جاد ليلي + نحاس/شمبانيا بخطوط رفيعة، زخرفة `art/lattice.svg` في الشاشة الجانبية والدخول فقط، زر الدفع ذهبي، نوافذ بحافة نحاسية. مظهر فقط.
 - للتعطيل: احذف سطري `fonts.css` و`luxury.css` من `index.html`. الاختبار: `test/phase15-luxury.test.js`.
+
+## المصروفات وصافي الربح
+انظر `src/main/expenses.js` (جدول `expenses`، صلاحية `expenses`، اختبار `test/expenses.test.js`).
